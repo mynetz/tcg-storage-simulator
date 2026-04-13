@@ -12,9 +12,9 @@ method invocation against the table store.
 
 ## Scope
 
-- `internal/session/` — ControlSession, Session, session table, TSN
+- `pkg/session/` — ControlSession, Session, session table, TSN
   allocation, HSN tracking, transaction stack.
-- `internal/method/` — method dispatch: `(InvokingUID, MethodUID) →
+- `pkg/method/` — method dispatch: `(InvokingUID, MethodUID) →
   handler(args...) → (results, status)`. Argument unmarshalling from
   tokens, result marshalling to tokens.
 - The Session Manager itself (InvokingUID `0x0000_0000_0000_00FF`), its

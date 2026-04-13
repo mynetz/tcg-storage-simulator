@@ -152,35 +152,45 @@ and C_PIN rows, Geometry Reporting feature, and the Opal-specific L0 features
 
 ## Planned project layout
 
+All Go code lives under `cmd/` (entry-point binaries) and `pkg/` (library
+packages). The packages under `pkg/` are intentionally public: the simulator
+itself is a thin composition of smaller, individually reusable pieces
+(framing, stream codec, session layer, table store, …) so that downstream
+projects can build their own TPer simulators, fuzzers, or tooling on top.
+
 ```
 tcg-storage-simulator/
 ├── README.md
+├── CLAUDE.md
+├── LICENSE
 ├── go.mod                         (module github.com/mynetz/tcg-storage-simulator)
 ├── .claude/
-│   └── agents/                    ← specialised agent instructions (see below)
-├── simulator/                     ← public entry point: New(), io.Reader/Writer
-├── internal/
-│   ├── transport/                 ← IF-SEND/IF-RECV framing, ProtocolID demux
-│   ├── comid/                     ← ComID allocation, STACK_RESET, GET_COMID
-│   ├── discovery/                 ← Level 0 Discovery response builder
-│   ├── compacket/                 ← ComPacket / Packet / SubPacket codec
-│   ├── stream/                    ← token-stream encoder/decoder (atoms, control)
-│   ├── session/                   ← ControlSession, Session, TSN/HSN
-│   ├── method/                    ← method dispatch, argument marshalling
-│   ├── tpertable/                 ← in-memory table store, SPs, ACEs, life cycle
-│   ├── templates/
-│   │   ├── base/                  ← Core Spec §5.3
-│   │   ├── admin/                 ← Core Spec §5.4
-│   │   ├── clock/                 ← Core Spec §5.5  (Opal+; stubbed for Pyrite)
-│   │   ├── crypto/                ← Core Spec §5.6
-│   │   ├── locking/               ← Core Spec §5.7
-│   │   └── log/                   ← Core Spec §5.8  (Opal+; stubbed for Pyrite)
-│   └── ssc/
-│       ├── pyrite/                ← Pyrite SSC 2.01 preconfiguration + methods
-│       ├── opalite/               ← Phase 2
-│       └── opal230/               ← Phase 3
-└── cmd/
-    └── tcg-sim/                   ← optional stand-alone binary over a Unix socket
+│   └── agents/                    ← specialised agent instructions
+├── cmd/
+│   └── tcg-sim/                   ← optional stand-alone binary over a Unix socket
+└── pkg/
+    ├── simulator/                 ← public entry point: New(), io.Reader/Writer
+    ├── simdrive/                  ← adapter implementing go-tcg-storage drive.DriveIntf
+    ├── transport/                 ← IF-SEND/IF-RECV framing, ProtocolID demux
+    ├── comid/                     ← ComID allocation, STACK_RESET, GET_COMID
+    ├── discovery/                 ← Level 0 Discovery response builder
+    ├── compacket/                 ← ComPacket / Packet / SubPacket codec
+    ├── stream/                    ← token-stream encoder/decoder (atoms, control)
+    ├── session/                   ← ControlSession, Session, TSN/HSN
+    ├── method/                    ← method dispatch, argument marshalling
+    ├── uid/                       ← UID catalogue (Core Spec §6.3)
+    ├── tpertable/                 ← in-memory table store, SPs, ACEs, life cycle
+    ├── templates/
+    │   ├── base/                  ← Core Spec §5.3
+    │   ├── admin/                 ← Core Spec §5.4
+    │   ├── clock/                 ← Core Spec §5.5  (Opal+; stubbed for Pyrite)
+    │   ├── crypto/                ← Core Spec §5.6
+    │   ├── locking/               ← Core Spec §5.7
+    │   └── log/                   ← Core Spec §5.8  (Opal+; stubbed for Pyrite)
+    └── ssc/
+        ├── pyrite/                ← Pyrite SSC 2.01 preconfiguration + methods
+        ├── opalite/               ← Phase 2
+        └── opal230/               ← Phase 3
 ```
 
 No file in this tree exists yet; the layout is a plan, not a claim.

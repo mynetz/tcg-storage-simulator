@@ -13,15 +13,17 @@ evaluation and returns typed cell values or a status code.
 
 ## Scope
 
-- `internal/tpertable/` — SP objects, table registry, row storage,
+- `pkg/tpertable/` — SP objects, table registry, row storage,
   column-type enforcement, life cycle state machine, ACE evaluator.
-- `internal/templates/base/`, `admin/`, `crypto/`, `locking/` — Core
-  Spec template definitions and the Get/Set/Next/CreateRow handlers that
-  close over the store. (Clock and Log templates are Opal; stub them for
-  Pyrite.)
-- SSC-specific preconfiguration is layered in by `ssc/pyrite/`,
-  `ssc/opalite/`, `ssc/opal230/` — that code calls into us; we do not
-  hardcode SSC tables here.
+- `pkg/templates/base/`, `admin/`, `crypto/`, `locking/` — Core Spec
+  template definitions and the Get/Set/Next/CreateRow handlers that
+  close over the store. (Clock and Log templates are Opal; stub them
+  for Pyrite.)
+- `pkg/uid/` — the UID catalogue (Core Spec §6.3) is a sibling package
+  that `tpertable` and every template depend on.
+- SSC-specific preconfiguration is layered in by `pkg/ssc/pyrite/`,
+  `pkg/ssc/opalite/`, `pkg/ssc/opal230/` — that code calls into us; we
+  do not hardcode SSC tables here.
 
 ## Key spec anchors
 
@@ -112,7 +114,7 @@ use.
 - §6.2 *Reserved UIDs* — e.g. Session Manager `0x00..FF`, `ThisSP`,
   `SMUID`.
 - §6.3 *Assigned UIDs* — authoritative catalogue. Mirror this catalogue
-  in `internal/uid/`. Every constant carries `// Ref: Core Spec §6.3
+  in `pkg/uid/`. Every constant carries `// Ref: Core Spec §6.3
   row for "<spec name>"` and, where applicable, the numeric value in a
   trailing comment.
 

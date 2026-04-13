@@ -14,10 +14,10 @@ the layer that turns `[]byte` ↔ `[]Token` ↔ Go value.
 
 ## Scope
 
-- `internal/stream/` — atom/token encoder and decoder, method-call
+- `pkg/stream/` — atom/token encoder and decoder, method-call
   serialisation, method-result framing.
-- Type-check support hooks consumed by `internal/method/` and
-  `internal/tpertable/`.
+- Type-check support hooks consumed by `pkg/method/` and
+  `pkg/tpertable/`.
 
 ## Key spec anchors
 
@@ -150,7 +150,7 @@ func Decode(src []byte) ([]Token, int, error)          // returns bytes consumed
 func Encode(dst []byte, tokens []Token) ([]byte, error) // appends, grows dst
 ```
 
-A higher-level method layer (`internal/method/`) converts `[]Token` to
+A higher-level method layer (`pkg/method/`) converts `[]Token` to
 and from typed Go method arguments — but that is its problem, not ours.
 
 ## Boundary with other agents

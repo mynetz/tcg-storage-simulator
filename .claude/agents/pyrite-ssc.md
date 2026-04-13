@@ -23,10 +23,9 @@ Pyrite's normative constraints.
 
 ## Scope
 
-- `internal/ssc/pyrite/` — the Pyrite SSC composition: feature
+- `pkg/ssc/pyrite/` — the Pyrite SSC composition: feature
   descriptors, preconfiguration builder, method registrations.
-- `internal/discovery/` contribution for feature codes 0x0303 and
-  0x0404.
+- `pkg/discovery/` contribution for feature codes 0x0303 and 0x0404.
 
 ## Key spec anchors
 
@@ -252,5 +251,5 @@ type Options struct {
 - Missing the **TPER_RESET** (M) command in SP2 — a compliant Pyrite
   TPer must accept it (§3.2.3).
 - Building feature descriptors by hand-rolling bytes. Use the
-  descriptor-builder helpers in `internal/discovery/` so that length
+  descriptor-builder helpers in `pkg/discovery/` so that length
   fields and reserved bits stay consistent across features.

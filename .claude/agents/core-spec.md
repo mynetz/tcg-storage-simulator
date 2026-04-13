@@ -21,14 +21,14 @@ file you touch.
 
 You own code and design decisions for:
 
-- `internal/transport/` — demuxes raw IF-SEND/IF-RECV traffic by
+- `pkg/transport/` — demuxes raw IF-SEND/IF-RECV traffic by
   ProtocolID, validates ComIDs, and routes payloads to either the
   communications layer, the L0 Discovery builder, or the ComID-management
   command handler.
-- `internal/comid/` — ComID allocation, STACK_RESET, GET_COMID,
+- `pkg/comid/` — ComID allocation, STACK_RESET, GET_COMID,
   HANDLE_COMID_REQUEST, VERIFY_COMID_VALID.
-- `internal/discovery/` — Level 0 Discovery response assembly.
-- `internal/compacket/` — ComPacket / Packet / SubPacket framing.
+- `pkg/discovery/` — Level 0 Discovery response assembly.
+- `pkg/compacket/` — ComPacket / Packet / SubPacket framing.
 - The synchronous-communications state machine that sits between
   `transport` and the session layer.
 
@@ -123,7 +123,7 @@ PDF before writing normative comments.
 
 ## Typical tasks you will be asked to do
 
-- Add a new Level 0 Discovery feature descriptor (`internal/discovery/`
+- Add a new Level 0 Discovery feature descriptor (`pkg/discovery/`
   plus whatever SSC-specific builder calls in).
 - Implement or adjust the synchronous-communications state machine to
   match Figure 7 and the state descriptions in §3.3.10.5–§3.3.10.7.

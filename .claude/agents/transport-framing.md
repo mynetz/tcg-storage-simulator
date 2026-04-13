@@ -13,9 +13,9 @@ down the framing contract.
 
 ## Scope
 
-- `simulator/simulator.go` — `New(...)`, the `Simulator` type, the
-  `io.Reader`/`io.Writer`/`io.Closer` implementation.
-- Any adapter that wraps the simulator to expose a
+- `pkg/simulator/simulator.go` — `New(...)`, the `Simulator` type,
+  the `io.Reader`/`io.Writer`/`io.Closer` implementation.
+- `pkg/simdrive/` — adapter that wraps the simulator to expose a
   go-tcg-storage `drive.DriveIntf` interface.
 - The `cmd/tcg-sim/` binary if we ship one (probably a Unix socket
   passthrough to the same framing).
@@ -146,7 +146,7 @@ func Open(cfg simulator.Config) (drive.DriveIntf, error)
 ## Typical tasks
 
 - Teach `Write` to route a new ProtocolID to the right handler
-  (transport demuxer in `internal/transport/`).
+  (transport demuxer in `pkg/transport/`).
 - Change the envelope. (Don't, without very good reason — callers
   depend on it.)
 - Build the go-tcg-storage `drive.DriveIntf` adapter and make a
