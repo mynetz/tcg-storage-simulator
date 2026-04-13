@@ -6,10 +6,13 @@ the project is*; this file defines *how we build it*.
 
 ## Status
 
-Design phase. No Go code has been written yet. `README.md` and the
-specialised agent files under `.claude/agents/` are the working specification
-— treat them as authoritative until they are superseded by actual code with
-spec-cited comments.
+Phase 1 (Pyrite SSC 2.01) is under way on `feat/phase-1-pyrite-ssc`. The
+milestone breakdown lives in the session task list (M0 bootstrap through M9
+sign-off); each milestone lands as a single commit on the feature branch with
+a conventional-commit message.
+
+`README.md` and the specialised agent files under `.claude/agents/` remain
+the authoritative specification for anything not yet implemented.
 
 ## Design inspiration: google/go-tpm
 
