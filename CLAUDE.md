@@ -84,6 +84,43 @@ Not checked into the repo. Local copies live under
 numbers against the pinned revisions listed in `README.md` → "Reference
 standards"; do not upgrade silently.
 
+## Commit conventions
+
+This project uses [Conventional Commits](https://www.conventionalcommits.org/).
+Every commit message follows the format:
+
+```
+<type>(<scope>): <subject>
+
+<optional body>
+
+Signed-off-by: <author name> <author email>
+Co-Authored-By: Claude Opus 4.6 (1M context) <noreply@anthropic.com>
+```
+
+**Type** must be one of: `feat`, `fix`, `refactor`, `test`, `docs`, `chore`,
+`ci`, `perf`.
+
+**Scope** is the subsystem or package affected, e.g. `pyrite`, `simdrive`,
+`session`, `stream`, `compacket`, `transport`.
+
+**Signed-off-by** is mandatory (DCO). Read the author name and email from
+`git config user.name` / `git config user.email` at commit time — do not
+hard-code. The `Signed-off-by` trailer goes **before** `Co-Authored-By`.
+
+## Verification before committing
+
+Every new feature or bugfix must pass the full verification cycle before
+committing. Run:
+
+```
+make verify
+```
+
+This executes, in order: `tidy`, `fmt`, `vet`, `lint`, `test-race`, `cover`,
+`fuzz`. All targets must succeed. If any step fails, fix the issue before
+committing. Do not skip individual checks.
+
 ## Working conventions
 
 - **No speculative code.** We are building a simulator for a published

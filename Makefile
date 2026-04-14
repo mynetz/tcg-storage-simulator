@@ -1,7 +1,7 @@
-.PHONY: all test test-race vet lint fmt tidy cover fuzz clean help
+.PHONY: all test test-race vet lint fmt tidy cover fuzz verify clean help
 
-GO    ?= go
-LINT  ?= golangci-lint
+GO         ?= go
+GOLINT     ?= golangci-lint
 
 ## help: show available targets
 help:
@@ -24,7 +24,7 @@ vet:
 
 ## lint: run golangci-lint
 lint:
-	$(LINT) run
+	$(GOLINT) run
 
 ## fmt: format all Go source files
 fmt:
@@ -48,6 +48,9 @@ fuzz:
 			$(GO) test -run='^$$' -fuzz=^$$target$$ -fuzztime=10s $$pkg; \
 		done; \
 	done
+
+## verify: run all checks (test-race, vet, lint, fmt, tidy, cover, fuzz)
+verify: tidy fmt vet lint test-race cover fuzz
 
 ## clean: remove build artefacts
 clean:
