@@ -38,20 +38,20 @@ type Manager struct {
 // Properties holds the TPer's communication properties reported
 // by the Properties method (Table 167).
 type Properties struct {
-	MaxMethods                uint32
-	MaxSubpackets             uint32
-	MaxPacketSize             uint32
-	MaxPackets                uint32
-	MaxComPacketSize          uint32
-	MaxResponseComPacketSize  uint32
-	MaxSessions               uint32
-	MaxIndTokenSize           uint32
-	MaxAggTokenSize           uint32
-	MaxAuthentications        uint32
-	MaxTransactionLimit       uint32
-	DefSessionTimeout         uint32
-	MaxSessionTimeout         uint32
-	MinSessionTimeout         uint32
+	MaxMethods               uint32
+	MaxSubpackets            uint32
+	MaxPacketSize            uint32
+	MaxPackets               uint32
+	MaxComPacketSize         uint32
+	MaxResponseComPacketSize uint32
+	MaxSessions              uint32
+	MaxIndTokenSize          uint32
+	MaxAggTokenSize          uint32
+	MaxAuthentications       uint32
+	MaxTransactionLimit      uint32
+	DefSessionTimeout        uint32
+	MaxSessionTimeout        uint32
+	MinSessionTimeout        uint32
 }
 
 // DefaultProperties returns a set of properties suitable for the

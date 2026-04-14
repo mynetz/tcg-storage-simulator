@@ -117,9 +117,9 @@ func TestStartSession_OpenClose(t *testing.T) {
 
 	// StartSession: HSN=1, SPID=Admin, Write=1.
 	args := []stream.Token{
-		{Kind: stream.KindInteger, Data: []byte{0x01}},           // HSN
-		{Kind: stream.KindBytes, Data: adminUID.Bytes()},         // SPID
-		{Kind: stream.KindInteger, Data: []byte{0x01}},           // Write=true
+		{Kind: stream.KindInteger, Data: []byte{0x01}},   // HSN
+		{Kind: stream.KindBytes, Data: adminUID.Bytes()}, // SPID
+		{Kind: stream.KindInteger, Data: []byte{0x01}},   // Write=true
 	}
 	req := buildMethodComPacket(0x1000, uid.SMUID, uid.MethodStartSession, args)
 	resp, err := mgr.ProcessComPacket(req)

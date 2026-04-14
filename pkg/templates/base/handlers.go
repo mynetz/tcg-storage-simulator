@@ -36,7 +36,8 @@ func tableUIDForRow(row uid.UID) uid.UID {
 // handleGet implements the Base Template Get method.
 //
 // Signature: <RowUID>.Get[ startColumn = uint, endColumn = uint ]
-//         => [ [ ColumnNumber = value ] ... ]
+//
+//	=> [ [ ColumnNumber = value ] ... ]
 //
 // Reference: Core Spec §5.3.3.6 "Get (Table and Object Method)".
 func handleGet(ctx *method.Context, args []stream.Token) ([]stream.Token, method.StatusCode) {
@@ -115,7 +116,8 @@ func handleSet(ctx *method.Context, args []stream.Token) ([]stream.Token, method
 // handleNext implements the Base Template Next method.
 //
 // Signature: <TableUID>.Next[ Where = rowUID, Count = uint ]
-//         => [ [ UID ] ... ]
+//
+//	=> [ [ UID ] ... ]
 //
 // Reference: Core Spec §5.3.3.8 "Next (Table Method)".
 func handleNext(ctx *method.Context, args []stream.Token) ([]stream.Token, method.StatusCode) {

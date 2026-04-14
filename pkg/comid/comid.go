@@ -24,10 +24,10 @@ const (
 
 // Range boundaries per Core Spec §3.3.3.
 //
-//   0x0000..0x07FF  TCG-reserved.
-//   0x0800..0x0FFF  Vendor-unique.
-//   0x1000..0xFFFF  Dynamically-allocated ("non-reserved") ComIDs used
-//                   for ComID management (Protocol ID 0x01 and 0x02).
+//	0x0000..0x07FF  TCG-reserved.
+//	0x0800..0x0FFF  Vendor-unique.
+//	0x1000..0xFFFF  Dynamically-allocated ("non-reserved") ComIDs used
+//	                for ComID management (Protocol ID 0x01 and 0x02).
 const (
 	// FirstTCGReserved is the first ComID reserved for TCG use.
 	FirstTCGReserved uint16 = 0x0000

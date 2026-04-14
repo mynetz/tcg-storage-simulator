@@ -256,7 +256,7 @@ func TestDecodeAll_MethodCallShape(t *testing.T) {
 	//   Three uinteger_0 values
 	var buf []byte
 	buf = stream.EncodeCall(buf)
-	buf = stream.EncodeBytes(buf, []byte{0, 0, 0, 0, 0, 0, 0, 0xFF})      // SMUID
+	buf = stream.EncodeBytes(buf, []byte{0, 0, 0, 0, 0, 0, 0, 0xFF})    // SMUID
 	buf = stream.EncodeBytes(buf, []byte{0, 0, 0, 0, 0, 0, 0x00, 0x00}) // MethodID (placeholder)
 	buf = stream.EncodeStartList(buf)
 	buf = stream.EncodeEndList(buf)

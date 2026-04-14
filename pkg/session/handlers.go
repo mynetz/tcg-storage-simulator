@@ -181,7 +181,8 @@ type namedUint struct {
 }
 
 // appendNamedUintList appends:
-//   StartName <nameID> StartList {StartName "key" <uint> EndName}... EndList EndName
+//
+//	StartName <nameID> StartList {StartName "key" <uint> EndName}... EndList EndName
 func appendNamedUintList(out []stream.Token, nameID uint64, pairs []namedUint) []stream.Token {
 	out = append(out, stream.Token{Kind: stream.KindStartName})
 	out = append(out, stream.Token{Kind: stream.KindInteger, Data: uintBytes(nameID)})

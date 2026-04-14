@@ -55,12 +55,12 @@ type Column struct {
 //
 // Reference: Core Spec §3.2.5.1, §3.2.5.2.
 type ObjectTable struct {
-	TableUID     uid.UID
-	TableName    string
-	Columns  []Column
-	MaxRows  int // 0 = no limit
-	rows     map[uid.UID]Row
-	rowOrder []uid.UID // insertion order for Next
+	TableUID  uid.UID
+	TableName string
+	Columns   []Column
+	MaxRows   int // 0 = no limit
+	rows      map[uid.UID]Row
+	rowOrder  []uid.UID // insertion order for Next
 }
 
 // Row is a single row in an Object table, keyed by column number.
@@ -69,11 +69,11 @@ type Row map[uint16][]byte
 // NewObjectTable creates an empty Object table with the given columns.
 func NewObjectTable(u uid.UID, name string, cols []Column, maxRows int) *ObjectTable {
 	return &ObjectTable{
-		TableUID:    u,
-		TableName:   name,
-		Columns: cols,
-		MaxRows: maxRows,
-		rows:    make(map[uid.UID]Row),
+		TableUID:  u,
+		TableName: name,
+		Columns:   cols,
+		MaxRows:   maxRows,
+		rows:      make(map[uid.UID]Row),
 	}
 }
 
@@ -202,7 +202,7 @@ func (t *ObjectTable) ColumnByNumber(n uint16) *Column {
 type ByteTable struct {
 	TableUID  uid.UID
 	TableName string
-	Data  []byte
+	Data      []byte
 }
 
 // NewByteTable creates a ByteTable backed by a zero-filled slice of

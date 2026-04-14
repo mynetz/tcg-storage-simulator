@@ -22,7 +22,8 @@ func Register(reg *method.Registry) {
 // handleRandom generates Count random bytes.
 //
 // Signature: ThisSP.Random[ Count = uint ]
-//         => [ Result = bytes ]
+//
+//	=> [ Result = bytes ]
 //
 // Reference: Core Spec §5.6.4.1 "Random (SP Method)".
 func handleRandom(_ *method.Context, args []stream.Token) ([]stream.Token, method.StatusCode) {

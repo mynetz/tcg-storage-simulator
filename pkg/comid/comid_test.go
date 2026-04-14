@@ -8,11 +8,11 @@ import (
 
 func TestRanges(t *testing.T) {
 	cases := []struct {
-		c                       uint16
-		reserved, vendor, dyn   bool
-		name                    string
-		reservedStr, vendorStr  string
-		dynamicStr              string
+		c                         uint16
+		reserved, vendor, dyn     bool
+		name                      string
+		reservedStr, vendorStr    string
+		dynamicStr                string
 		actualR, actualV, actualD bool
 	}{
 		{c: 0x0000, reserved: true},

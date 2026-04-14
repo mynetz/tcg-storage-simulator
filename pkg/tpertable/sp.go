@@ -34,7 +34,7 @@ type SP struct {
 // NewSP creates an SP with the given identity and life-cycle state.
 func NewSP(u uid.UID, name string, life LifeCycle) *SP {
 	return &SP{
-		UID:         u,
+		UID:          u,
 		Name:         name,
 		Life:         life,
 		objectTables: make(map[uid.UID]*ObjectTable),
