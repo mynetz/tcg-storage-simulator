@@ -9,6 +9,9 @@ import (
 
 	"github.com/mynetz/tcg-storage-simulator/pkg/comid"
 	"github.com/mynetz/tcg-storage-simulator/pkg/discovery"
+	"github.com/mynetz/tcg-storage-simulator/pkg/method"
+	"github.com/mynetz/tcg-storage-simulator/pkg/session"
+	"github.com/mynetz/tcg-storage-simulator/pkg/tpertable"
 	"github.com/mynetz/tcg-storage-simulator/pkg/transport"
 )
 
@@ -34,6 +37,10 @@ type Config struct {
 	// the Level 0 Discovery response. SSC packages populate this in
 	// later milestones (Pyrite descriptors in M7).
 	ExtraFeatures []discovery.FeatureDescriptor
+
+	// TPer is a pre-populated table store. If nil a fresh empty TPer
+	// is created. SSC packages set this via tpertable.Builder.
+	TPer *tpertable.TPer
 }
 
 // Simulator emulates a TCG Storage TPer behind an io.Reader /
@@ -46,6 +53,8 @@ type Simulator struct {
 	closed    bool
 	dispatch  *transport.Dispatcher
 	comidMgr  *comid.Manager
+	sessMgr   *session.Manager
+	tper      *tpertable.TPer
 	responses []pendingResponse
 }
 
@@ -68,6 +77,15 @@ func New(cfg Config) (*Simulator, error) {
 	s := &Simulator{cfg: cfg}
 	s.dispatch = transport.NewDispatcher()
 
+	// Table store and session manager.
+	if cfg.TPer != nil {
+		s.tper = cfg.TPer
+	} else {
+		s.tper = tpertable.NewTPer()
+	}
+	reg := method.NewRegistry()
+	s.sessMgr = session.NewManager(s.tper, reg)
+
 	// ComID manager for the dynamic range.
 	s.comidMgr = comid.NewManager(cfg.BaseComID, cfg.NumComIDs, s.onStackReset)
 
@@ -79,6 +97,12 @@ func New(cfg Config) (*Simulator, error) {
 	s.dispatch.Register(0x02, s.comidMgr.HandleProtocol02)
 
 	return s, nil
+}
+
+// SessionManager returns the session Manager for testing or advanced
+// callers.
+func (s *Simulator) SessionManager() *session.Manager {
+	return s.sessMgr
 }
 
 // ComIDManager returns the ComID Manager so that callers can query
@@ -215,7 +239,12 @@ func (s *Simulator) handleTCGPacket(c uint16, payload []byte) ([]byte, error) {
 	case tperResetComID:
 		return s.handleTPERReset(payload)
 	}
-	// All other ComIDs: accepted but yield no response yet (M5+).
+	// Dynamic ComIDs: route through the session manager which handles
+	// ComPacket framing, method dispatch, and response assembly.
+	if comid.IsDynamic(c) || comid.IsVendorUnique(c) {
+		return s.sessMgr.ProcessComPacket(payload)
+	}
+	// Unknown reserved ComIDs: silently discard per §3.3.3.2.
 	return nil, nil
 }
 
