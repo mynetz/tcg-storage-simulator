@@ -1,0 +1,24 @@
+name: Fuzz
+
+on:
+  schedule:
+    - cron: '0 4 * * 1' # every Monday at 04:00 UTC
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  fuzz:
+    name: Fuzz
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: fuzz (10s per target)
+        run: make fuzz

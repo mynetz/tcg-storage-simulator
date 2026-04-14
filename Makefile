@@ -1,4 +1,4 @@
-.PHONY: all test test-race vet lint fmt tidy cover fuzz verify clean help
+.PHONY: all test test-race vet lint fmt fmt-check tidy tidy-check cover fuzz verify clean help
 
 GO         ?= go
 GOLINT     ?= golangci-lint
@@ -30,9 +30,18 @@ lint:
 fmt:
 	$(GO) fmt ./...
 
+## fmt-check: fail if any file needs formatting (CI)
+fmt-check:
+	@test -z "$$(gofmt -l .)" || { echo "gofmt would change:"; gofmt -l .; exit 1; }
+
 ## tidy: tidy go.mod / go.sum
 tidy:
 	$(GO) mod tidy
+
+## tidy-check: fail if go.mod/go.sum are not tidy (CI)
+tidy-check:
+	$(GO) mod tidy
+	@git diff --exit-code go.mod go.sum || { echo "go.mod/go.sum not tidy"; exit 1; }
 
 ## cover: produce a coverage summary
 cover:

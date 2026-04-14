@@ -121,6 +121,27 @@ This executes, in order: `tidy`, `fmt`, `vet`, `lint`, `test-race`, `cover`,
 `fuzz`. All targets must succeed. If any step fails, fix the issue before
 committing. Do not skip individual checks.
 
+## CI
+
+GitHub Actions runs two workflows:
+
+- **CI** (`.github/workflows/ci.yml`) — on every push to `main` and on
+  pull requests. Steps mirror `make verify` with individual Makefile targets
+  for clear step-level feedback: `tidy-check`, `fmt-check`, `vet`,
+  `golangci-lint` (via the official action for inline PR annotations),
+  `test-race`, `cover`. The Go version is read from `go.mod`.
+- **Fuzz** (`.github/workflows/fuzz.yml`) — weekly (Monday 04:00 UTC) and
+  on manual dispatch. Runs `make fuzz` (10 s per target). Fuzz is excluded
+  from the per-push CI because it is nondeterministic and slow; the seed
+  corpus is still exercised by `go test` in the CI job.
+
+CI-specific Makefile targets:
+
+| Target | Purpose |
+| --- | --- |
+| `fmt-check` | Fails if `gofmt` would change any file (CI gate). |
+| `tidy-check` | Fails if `go.mod` / `go.sum` are not tidy (CI gate). |
+
 ## Working conventions
 
 - **No speculative code.** We are building a simulator for a published
