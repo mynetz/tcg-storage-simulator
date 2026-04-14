@@ -45,6 +45,7 @@ type Simulator struct {
 	cfg       Config
 	closed    bool
 	dispatch  *transport.Dispatcher
+	comidMgr  *comid.Manager
 	responses []pendingResponse
 }
 
@@ -67,15 +68,24 @@ func New(cfg Config) (*Simulator, error) {
 	s := &Simulator{cfg: cfg}
 	s.dispatch = transport.NewDispatcher()
 
+	// ComID manager for the dynamic range.
+	s.comidMgr = comid.NewManager(cfg.BaseComID, cfg.NumComIDs, s.onStackReset)
+
 	// ProtocolID 0x00 — SPC-4 / NVMe security protocol list.
 	s.dispatch.Register(0x00, s.handleSecurityProtocolList)
-	// ProtocolID 0x01 — TCG packet protocol. For M2 the simulator
-	// answers L0 Discovery on ComID 0x0001 and discards anything
-	// else.
+	// ProtocolID 0x01 — TCG packet protocol.
 	s.dispatch.Register(0x01, s.handleTCGPacket)
-	// ProtocolID 0x02 — ComID management. Arrives in M3.
+	// ProtocolID 0x02 — ComID management (Core Spec §3.3.3, §3.3.4).
+	s.dispatch.Register(0x02, s.comidMgr.HandleProtocol02)
 
 	return s, nil
+}
+
+// ComIDManager returns the ComID Manager so that callers can query
+// ComID state for testing or advanced usage. The Manager is safe for
+// concurrent access.
+func (s *Simulator) ComIDManager() *comid.Manager {
+	return s.comidMgr
 }
 
 // ComIDRange returns the inclusive (first, last) ComID range the
@@ -192,17 +202,50 @@ func (s *Simulator) handleSecurityProtocolList(_ uint16, _ []byte) ([]byte, erro
 	return out, nil
 }
 
-// handleTCGPacket answers ProtocolID 0x01. In M2 this is limited to
-// Level 0 Discovery on ComID 0x0001 (Core Spec §3.3.6). Every other
-// ComID is accepted (IF-SEND is discarded per §3.3.3.2) but yields a
-// zero-length body; session-carrying ComIDs are wired up in M3+.
-func (s *Simulator) handleTCGPacket(c uint16, _ []byte) ([]byte, error) {
-	if c == comid.L0Discovery {
+// handleTCGPacket answers ProtocolID 0x01. Special-case ComIDs:
+//   - 0x0001 Level 0 Discovery (§3.3.6)
+//   - 0x0004 TPER_RESET  (Pyrite SSC §3.2.3, Table 11)
+//
+// Dynamic ComIDs: session-carrying traffic is routed from M5 onward;
+// until then they are silently absorbed (§3.3.3.2).
+func (s *Simulator) handleTCGPacket(c uint16, payload []byte) ([]byte, error) {
+	switch c {
+	case comid.L0Discovery:
 		return s.buildDiscoveryResponse(), nil
+	case tperResetComID:
+		return s.handleTPERReset(payload)
 	}
-	// Silently absorb IF-SEND; no bytes are produced for future
-	// IF-RECV.
+	// All other ComIDs: accepted but yield no response yet (M5+).
 	return nil, nil
+}
+
+// tperResetComID is the well-known ComID for the TPER_RESET command
+// per Pyrite SSC §3.2.3. The actual ComID is derived from the SSC;
+// Pyrite uses 0x0004 (Table 12 row "TPER_RESET ComID").
+const tperResetComID uint16 = 0x0004
+
+// handleTPERReset processes the TPER_RESET command.
+//
+// Reference: Pyrite SSC v2.01 §3.2.3 "TPER_RESET command (M)",
+// Table 11.
+//
+// A TPER_RESET resets every active ComID in the simulator's range.
+func (s *Simulator) handleTPERReset(_ []byte) ([]byte, error) {
+	first, last := s.ComIDRange()
+	for c := first; c <= last; c++ {
+		s.comidMgr.Reset(c)
+	}
+	// TPER_RESET produces no response data per Pyrite SSC §3.2.3: the
+	// host reads a "good status" at the interface level, which our
+	// envelope already implies. Return empty body.
+	return nil, nil
+}
+
+// onStackReset is called by the ComID Manager when STACK_RESET
+// completes on a ComID. In later milestones this aborts all sessions
+// associated with the ComID.
+func (s *Simulator) onStackReset(_ uint16) {
+	// Session abort wiring arrives in M5.
 }
 
 func (s *Simulator) buildDiscoveryResponse() []byte {

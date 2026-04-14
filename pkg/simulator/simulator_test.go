@@ -219,17 +219,18 @@ func TestWrite_FramingErrors(t *testing.T) {
 	}
 }
 
-// TestWrite_UnknownProtocol returns the typed transport error.
+// TestWrite_UnknownProtocol returns the typed transport error for a
+// ProtocolID that has no handler registered.
 func TestWrite_UnknownProtocol(t *testing.T) {
 	sim, err := simulator.New(simulator.Config{})
 	if err != nil {
 		t.Fatalf("New err=%v", err)
 	}
 	t.Cleanup(func() { _ = sim.Close() })
-	// ProtocolID 0x02 has no handler yet (M3).
-	_, err = sim.Write(writeEnvelope(0x02, 0x1000, nil))
+	// ProtocolID 0x03 is not registered — should produce an error.
+	_, err = sim.Write(writeEnvelope(0x03, 0x0000, nil))
 	if err == nil {
-		t.Fatal("expected error for ProtocolID 0x02")
+		t.Fatal("expected error for ProtocolID 0x03")
 	}
 }
 
