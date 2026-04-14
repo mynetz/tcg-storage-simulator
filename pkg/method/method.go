@@ -55,6 +55,15 @@ func (r *Registry) Register(invoking, method uid.UID, h Handler) {
 	r.handlers[methodKey{Invoking: invoking, Method: method}] = h
 }
 
+// ForEach calls fn for every registered (invoking, method, handler)
+// triple. It is used by MergeRegistry to transfer handlers between
+// registries.
+func (r *Registry) ForEach(fn func(invoking, method uid.UID, h Handler)) {
+	for k, h := range r.handlers {
+		fn(k.Invoking, k.Method, h)
+	}
+}
+
 // Lookup returns the handler for (invoking, method). If no exact
 // match exists, a wildcard entry keyed by (Null, method) is tried —
 // this covers table/row methods like Get/Set/Next that apply to any

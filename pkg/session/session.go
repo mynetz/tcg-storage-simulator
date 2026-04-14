@@ -94,6 +94,17 @@ func NewManager(tper *tpertable.TPer, reg *method.Registry) *Manager {
 	return m
 }
 
+// MergeRegistry copies all handlers from src into the Manager's
+// internal registry, overwriting any existing entries with the same
+// (InvokingUID, MethodUID) key. Session Manager methods already
+// registered by NewManager are not overwritten because they use
+// uid.SMUID as the InvokingUID.
+func (m *Manager) MergeRegistry(src *method.Registry) {
+	src.ForEach(func(invoking, meth uid.UID, h method.Handler) {
+		m.registry.Register(invoking, meth, h)
+	})
+}
+
 // ProcessComPacket takes a ComPacket payload from an IF-SEND on a
 // dynamic ComID, dispatches every method call it contains, and
 // returns the response ComPacket payload for the next IF-RECV.
