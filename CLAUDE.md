@@ -6,13 +6,15 @@ the project is*; this file defines *how we build it*.
 
 ## Status
 
-Phase 1 (Pyrite SSC 2.01) is under way on `feat/phase-1-pyrite-ssc`. The
-milestone breakdown lives in the session task list (M0 bootstrap through M9
-sign-off); each milestone lands as a single commit on the feature branch with
-a conventional-commit message.
+Phase 1 (Pyrite SSC 2.01) is complete on `wip/phase-1-pyrite-ssc`. The
+simulator implements the full stack from envelope framing through L0 Discovery,
+ComID management, the synchronous communications state machine, session
+management (Properties / StartSession / SyncSession / CloseSession), Base and
+Crypto Template methods (Get / Set / Next / Authenticate / Random), and the
+Pyrite SSC composition (preconfigured Admin and Locking SPs, Activate / Revert /
+RevertSP, feature descriptors 0x0303 and 0x0404).
 
-`README.md` and the specialised agent files under `.claude/agents/` remain
-the authoritative specification for anything not yet implemented.
+Phase 2 (Opalite SSC 1.00) and Phase 3 (Opal SSC 2.30) are future work.
 
 ## Design inspiration: google/go-tpm
 
