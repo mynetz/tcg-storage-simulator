@@ -1,15 +1,3 @@
-// SimDrive adapts a *simulator.Simulator to the drive.DriveIntf
-// interface from github.com/open-source-firmware/go-tcg-storage. This
-// allows go-tcg-storage's core, table, and session packages to operate
-// against the in-memory simulator without a physical drive.
-//
-// The adapter bridges two transport models:
-//   - The simulator exposes io.Reader / io.Writer with a 7-byte
-//     envelope header (ProtocolID | ComID | TransferLength).
-//   - go-tcg-storage uses IFSend / IFRecv with an explicit
-//     SecurityProtocol and ComID.
-//
-// Reference: Core Spec v2.01 §3.3.6, §3.3.3.
 package simdrive
 
 import (
@@ -30,24 +18,24 @@ type SimDrive struct {
 	pending bool // true when IFSend queued a response for the next IFRecv
 }
 
-// SimDriveOption configures a SimDrive.
-type SimDriveOption func(*SimDrive)
+// Option configures a SimDrive.
+type Option func(*SimDrive)
 
 // WithIdentity overrides the default simulated drive identity.
-func WithIdentity(ident drive.Identity) SimDriveOption {
+func WithIdentity(ident drive.Identity) Option {
 	return func(d *SimDrive) { d.ident = ident }
 }
 
 // WithSerialNumber overrides the raw serial number bytes returned by
 // SerialNumber.
-func WithSerialNumber(serial []byte) SimDriveOption {
+func WithSerialNumber(serial []byte) Option {
 	return func(d *SimDrive) { d.serial = serial }
 }
 
 // NewSimDrive wraps sim as a drive.DriveIntf. The returned adapter is
 // not safe for concurrent use; callers must serialise access (which
 // matches normal go-tcg-storage usage).
-func NewSimDrive(sim *simulator.Simulator, opts ...SimDriveOption) *SimDrive {
+func NewSimDrive(sim *simulator.Simulator, opts ...Option) *SimDrive {
 	d := &SimDrive{
 		sim: sim,
 		ident: drive.Identity{
@@ -84,7 +72,7 @@ func (d *SimDrive) IFSend(proto drive.SecurityProtocol, sps uint16, data []byte)
 		// the empty placeholder so the next IFRecv triggers
 		// GET_COMID_RESPONSE.
 		var discard [512]byte
-		d.sim.Read(discard[:])
+		_, _ = d.sim.Read(discard[:])
 	} else {
 		d.pending = true
 	}
