@@ -136,7 +136,7 @@ func (m *Manager) ProcessComPacket(payload []byte) ([]byte, error) {
 			tpertable.StatusNotAuthorized,
 		)
 	} else {
-		ctx := &method.Context{}
+		ctx := &method.Context{InvokingUID: call.InvokingUID}
 		if pkt.TSN != 0 || pkt.HSN != 0 {
 			if sess, ok := m.sessions[pkt.TSN]; ok {
 				ctx.SP = m.tper.SP(sess.SPUID)

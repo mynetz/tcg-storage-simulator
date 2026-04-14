@@ -21,6 +21,10 @@ type Context struct {
 
 	// Authed is the set of authorities authenticated in this session.
 	Authed map[uid.UID]bool
+
+	// InvokingUID is the UID from the Call token (the row, table or
+	// SP being addressed).
+	InvokingUID uid.UID
 }
 
 // Handler processes one method invocation and returns result tokens
@@ -51,8 +55,13 @@ func (r *Registry) Register(invoking, method uid.UID, h Handler) {
 	r.handlers[methodKey{Invoking: invoking, Method: method}] = h
 }
 
-// Lookup returns the handler for (invoking, method), or nil if none
-// is registered.
+// Lookup returns the handler for (invoking, method). If no exact
+// match exists, a wildcard entry keyed by (Null, method) is tried —
+// this covers table/row methods like Get/Set/Next that apply to any
+// InvokingUID.
 func (r *Registry) Lookup(invoking, method uid.UID) Handler {
-	return r.handlers[methodKey{Invoking: invoking, Method: method}]
+	if h, ok := r.handlers[methodKey{Invoking: invoking, Method: method}]; ok {
+		return h
+	}
+	return r.handlers[methodKey{Invoking: uid.Null, Method: method}]
 }
