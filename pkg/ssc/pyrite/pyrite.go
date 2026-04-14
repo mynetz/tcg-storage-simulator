@@ -290,19 +290,22 @@ func buildLockingSP(b *tpertable.Builder, msid []byte, dsSize int) {
 //
 //	bytes 0-1  BaseComID
 //	bytes 2-3  NumberComIDs
-//	byte  4    InitialC_PIN_SIDIndicator (bit 0), BehaviorC_PIN_SIDOnRevert (bits 1-2)
-//	bytes 5-11 Reserved
+//	bytes 4-7  Reserved
+//	byte  8    InitialC_PIN_SIDIndicator (bit 0)
+//	byte  9    BehaviorC_PIN_SIDuponTPerRevert
+//	bytes 10-11 Reserved
 func pyriteFeatureDescriptor(baseComID, numComIDs uint16, msid []byte) discovery.FeatureDescriptor {
 	body := make([]byte, 12)
 	binary.BigEndian.PutUint16(body[0:2], baseComID)
 	binary.BigEndian.PutUint16(body[2:4], numComIDs)
+	// bytes 4-7 Reserved (zero).
 
 	// InitialC_PIN_SIDIndicator: bit 0 = 1 means C_PIN_SID == MSID
 	// (the initial factory state).
-	body[4] = 0x01
+	body[8] = 0x01
 
-	// BehaviorC_PIN_SIDOnRevert (bits 1-2): 0 = C_PIN_SID is reset to
-	// MSID on Revert.
+	// BehaviorC_PIN_SIDuponTPerRevert (byte 9): 0 = C_PIN_SID is
+	// reset to MSID on Revert.
 	_ = msid // used for documentation; the bit field is 0.
 
 	return discovery.FeatureDescriptor{
