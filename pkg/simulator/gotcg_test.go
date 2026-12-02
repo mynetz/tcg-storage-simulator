@@ -10,10 +10,10 @@ import (
 	"github.com/open-source-firmware/go-tcg-storage/pkg/drive"
 )
 
-// The tests in this file are the gate of stage 1 in docs/roadmap.md:
-// go-tcg-storage, an implementation of the host side that the simulator
-// does not share behaviour with, discovers the simulated drive as a
-// Pyrite SSC 2.01 drive.
+// The tests in this file are the gates of the stages and steps in
+// docs/roadmap.md: go-tcg-storage, an implementation of the host side that
+// the simulator does not share behaviour with, drives the simulated
+// Pyrite SSC 2.01 drive through its public API.
 
 // openCore opens a simulated drive through go-tcg-storage's high-level
 // API and closes it when the test ends.
@@ -59,6 +59,34 @@ func TestGoTCGStorageDiscovery0(t *testing.T) {
 		if g, f := got.Field(i).Interface(), w.Field(i).Interface(); !reflect.DeepEqual(g, f) {
 			t.Errorf("%s = %+v, want %+v", got.Type().Field(i).Name, g, f)
 		}
+	}
+}
+
+// TestGoTCGStorageComIDManagement runs go-tcg-storage's ComID management
+// on the base ComID that Level 0 Discovery reports: the ComID is valid and
+// its stack resets. GET_COMID fails, as on drives without dynamic ComIDs,
+// so core.FindComID falls back to the base ComID.
+//
+// Ref: Core Spec §3.3.4.7.4, §3.3.4.7.5; Pyrite SSC v2.01 §3.2.2,
+// §3.3.3, Table 4.
+func TestGoTCGStorageComIDManagement(t *testing.T) {
+	c := openCore(t)
+	base := core.ComID(c.PyriteV2.BaseComID)
+	if valid, err := core.IsComIDValid(c.DriveIntf, base); err != nil || !valid {
+		t.Errorf("core.IsComIDValid(0x%04x) = %t, %v, want true", base, valid, err)
+	}
+	if err := core.StackReset(c.DriveIntf, base); err != nil {
+		t.Errorf("core.StackReset(0x%04x) = %v", base, err)
+	}
+	if _, err := core.IsComIDValid(c.DriveIntf, base+1); err != drive.ErrNotSupported {
+		t.Errorf("core.IsComIDValid(0x%04x) error = %v, want %v", base+1, err, drive.ErrNotSupported)
+	}
+	if _, err := core.GetComID(c.DriveIntf); err != drive.ErrNotSupported {
+		t.Errorf("core.GetComID error = %v, want %v", err, drive.ErrNotSupported)
+	}
+	comID, level, err := core.FindComID(c.DriveIntf, c.Level0Discovery)
+	if err != nil || comID != base || level != core.ProtocolLevelCore {
+		t.Errorf("core.FindComID = 0x%04x, %v, %v, want 0x%04x, %v", comID, level, err, base, core.ProtocolLevelCore)
 	}
 }
 

@@ -16,9 +16,9 @@ import (
 	"github.com/open-source-firmware/go-tcg-storage/pkg/drive"
 )
 
-// The test in this file is the gate of step 2.0 in docs/roadmap.md, in Go:
-// go-tcg-storage opens the emulator by the path of its socket, as its
-// command-line tools do, and discovers a Pyrite SSC 2.01 drive.
+// The tests in this file are the gates of the steps in docs/roadmap.md, in
+// Go: go-tcg-storage opens the emulator by the path of its socket, as its
+// command-line tools do, and drives a Pyrite SSC 2.01 drive.
 
 // serve serves a new TPer on a UNIX socket until the test ends.
 //
@@ -107,5 +107,35 @@ func TestGoTCGStorageSocket(t *testing.T) {
 	}
 	if !reflect.DeepEqual(protos, wantProtos) {
 		t.Errorf("drive.SecurityProtocols = %v, want %v", protos, wantProtos)
+	}
+}
+
+// TestGoTCGStorageSocketComIDManagement runs go-tcg-storage's ComID
+// management over the socket, on the base ComID that Level 0 Discovery
+// reports: the ComID is valid and its stack resets, and GET_COMID fails,
+// as on drives without dynamic ComIDs.
+//
+// Ref: Core Spec §3.3.4.7.4, §3.3.4.7.5; Pyrite SSC v2.01 §3.2.2,
+// §3.3.3, Table 4.
+func TestGoTCGStorageSocketComIDManagement(t *testing.T) {
+	c, err := core.NewCore(serve(t))
+	if err != nil {
+		t.Fatalf("core.NewCore: %v", err)
+	}
+	defer func() {
+		if err := c.Close(); err != nil {
+			t.Errorf("Close: %v", err)
+		}
+	}()
+
+	base := core.ComID(c.PyriteV2.BaseComID)
+	if valid, err := core.IsComIDValid(c.DriveIntf, base); err != nil || !valid {
+		t.Errorf("core.IsComIDValid(0x%04x) = %t, %v, want true", base, valid, err)
+	}
+	if err := core.StackReset(c.DriveIntf, base); err != nil {
+		t.Errorf("core.StackReset(0x%04x) = %v", base, err)
+	}
+	if _, err := core.GetComID(c.DriveIntf); err != drive.ErrNotSupported {
+		t.Errorf("core.GetComID error = %v, want %v", err, drive.ErrNotSupported)
 	}
 }
