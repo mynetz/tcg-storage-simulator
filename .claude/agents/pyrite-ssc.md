@@ -23,9 +23,11 @@ Pyrite's normative constraints.
 
 ## Scope
 
-- `pkg/ssc/pyrite/` — the Pyrite SSC composition: feature
-  descriptors, preconfiguration builder, method registrations.
-- `pkg/discovery/` contribution for feature codes 0x0303 and 0x0404.
+- The Pyrite SSC personality in this repository, under `internal/`:
+  preconfiguration builder, method registrations, and the values of the
+  feature descriptors 0x0303 and 0x0404.
+- The descriptor structs and encoders are shared definitions in
+  go-tcg-storage `pkg/core/feature`; fix or extend them there (fork).
 
 ## Key spec anchors
 
@@ -203,16 +205,16 @@ All are SP-level methods; `pyrite-ssc` registers them with the
    chooses one of the active mechanisms per the table's
    `ActiveDataRemovalMechanism` row.
 
-## Preconfiguration builder (planned)
+## Preconfiguration builder (sketch)
 
 ```go
-// Apply returns a tpertable.StateBuilder that populates the TPer with
+// Apply returns a table-store builder that populates the TPer with
 // Pyrite SSC 2.01 required state: Admin SP + Locking SP, their tables,
 // preconfigured rows, ACEs, C_PIN_SID=C_PIN_MSID, MBR shadow table if
 // opt-in, DataStore table, DataRemovalMechanism row(s).
 //
 // Reference: TCG Storage Pyrite SSC v2.01 §4, §5.
-func Apply(opts Options) tpertable.Builder { ... }
+func Apply(opts Options) Builder { ... }
 
 type Options struct {
     MSID          []byte          // default random 32 bytes
@@ -226,16 +228,17 @@ type Options struct {
 
 ## Boundary with other agents
 
-- **`discovery`** (lives under `core-spec` ownership): you contribute
-  two feature-descriptor builders. Keep them idempotent.
+- **`core-spec`** assembles Level 0 Discovery: you contribute the values
+  of the two Pyrite descriptors, encoded with go-tcg-storage's
+  `pkg/core/feature` encoders. Keep them idempotent.
 - **`table-store`**: you are the biggest consumer. Never reach into the
   store's internals — use its builder API and its method-registration
   API.
 - **`session-layer`**: register `Activate`, `Revert`, `RevertSP` with
   typed argument/result descriptors.
-- **`testing`**: the Pyrite end-to-end test suite lives in
-  `ssc/pyrite/` and exercises ownership-take, Activate, Set PINs,
-  lock/unlock, Revert.
+- **`testing`**: the Pyrite end-to-end test suite lives next to the
+  Pyrite personality, drives it through go-tcg-storage, and exercises
+  ownership-take, Activate, Set PINs, lock/unlock, Revert.
 
 ## Common pitfalls
 
@@ -250,6 +253,6 @@ type Options struct {
   rules. See §5.1.2 vs §5.1.3.
 - Missing the **TPER_RESET** (M) command in SP2 — a compliant Pyrite
   TPer must accept it (§3.2.3).
-- Building feature descriptors by hand-rolling bytes. Use the
-  descriptor-builder helpers in `pkg/discovery/` so that length
-  fields and reserved bits stay consistent across features.
+- Building feature descriptors by hand-rolling bytes. Use
+  go-tcg-storage's descriptor encoders in `pkg/core/feature` so that
+  length fields and reserved bits stay consistent across features.
