@@ -143,6 +143,7 @@ implementation on `wip/phase-1-pyrite-ssc`.
 ```
 tcg-storage-simulator/
 ├── README.md, CONTRIBUTING.md, CLAUDE.md, LICENSE
+├── docs/design.md          components, core API, front ends, socket protocol
 ├── docs/roadmap.md         stages, gates, module boundary
 ├── .claude/agents/         subagent instructions per layer
 ├── go.mod                  stage 1: module github.com/mynetz/tcg-storage-simulator
