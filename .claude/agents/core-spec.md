@@ -71,18 +71,21 @@ PDF before writing normative comments.
 - §3.3.1 *Communicating With the TPer Through the Interface Protocol* —
   the IF-SEND/IF-RECV model you must emulate.
 - §3.3.2 *The ComID* — what a ComID is, Extended ComID semantics.
-- §3.3.3 *ComID Management* — Tables 27–33. Commands:
+- §3.3.3 *ComID Management* — ComID assignments (Table 26) and states:
   - §3.3.3.1 Extended ComID semantics.
   - §3.3.3.2 IF-SEND to Inactive or Unsupported Reserved ComID — must
     discard silently.
   - §3.3.3.3 IF-RECV to Inactive or Unsupported Reserved ComID —
-    "No Response Available" (Table 31).
-  - GET_COMID (Tables 27–28), HANDLE_COMID_REQUEST (Table 29),
-    GET_COMID_RESPONSE (Table 30), VERIFY_COMID_VALID (Tables 32–33),
-    STACK_RESET (Tables 35–37).
+    "No Response Available" (Table 31, defined in §3.3.4.7.3).
 - §3.3.4 *Protocol Layers* — Transport, Interface, TPer, Communication,
   Management, Session. Your code realises the first four. Figure 5
-  illustrates the stack.
+  illustrates the stack. The ComID management commands:
+  - §3.3.4.3.1 GET_COMID (Tables 27–28).
+  - §3.3.4.7 *Communication Layer Commands*: §3.3.4.7.1
+    HANDLE_COMID_REQUEST (Table 29), §3.3.4.7.2 GET_COMID_RESPONSE
+    (Table 30), §3.3.4.7.3 No Response Available (Table 31), §3.3.4.7.4
+    VERIFY_COMID_VALID (Tables 32–34), §3.3.4.7.5 STACK_RESET
+    (Tables 35–37).
 - §3.3.5 *Capability Discovery* — the umbrella; L0 Discovery is the
   concrete mechanism.
 - §3.3.6 *Level 0 Discovery* — Tables 38–43:
@@ -106,9 +109,12 @@ PDF before writing normative comments.
 
 - Table 25 *Protocol IDs* — 0x00 discovery, 0x01 TCG packet protocol,
   0x02 TCG ComID management, 0x03–0x06 reserved, 0xEF EAC.
-- Table 26 *ComID Assignments* — reserved ComIDs including 0x0001
-  Level 0 Discovery, 0x0005 Block SID. Dynamic ComIDs (≥ 0x0800) are
-  allocated by the TPer.
+- Table 26 *ComID Assignments* — 0x0000 reserved, 0x0001 Level 0
+  Discovery, 0x0002–0x07FF reserved for TCG, 0x0800–0x0FFF vendor
+  unique, 0x1000–0xFFFF non-reserved ComIDs used with ComID management.
+- TCG-reserved ComIDs assigned elsewhere, both IF-SEND on ProtocolID
+  0x02: 0x0004 TPER_RESET (*Pyrite SSC* §3.2.3, Table 11) and 0x0005
+  Block SID (*Block SID* feature set).
 
 ## Invariants
 
@@ -129,7 +135,7 @@ PDF before writing normative comments.
    inactive ComID is silently discarded; an IF-RECV to one returns the
    "No Response Available" ComPacket (Table 31).
 7. **STACK_RESET** aborts any in-progress session on the target ComID and
-   resets the communication layer state (§3.3.3, Tables 35–37). Sessions
+   resets the communication layer state (§3.3.4.7.5, Tables 35–37). Sessions
    are notified via the session-layer agent's hook.
 
 ## Typical tasks you will be asked to do
