@@ -80,7 +80,7 @@ package level. go-tcg-storage owns the wire definitions and the
  │ wire definitions and codecs:     │◄────┤ internal/: TPer core       │
  │ stream, feature, uid, packets, … │     │                            │
  └──────────────────────────────────┘     ├────────────────────────────┤
-          QEMU or stand-in ─── socket ───►│ cmd/tper-emu (stage 3)     │
+ CLI tools, QEMU, stand-in ─── socket ───►│ cmd/tper-emu (stage 2)     │
                                           └────────────────────────────┘
 ```
 
@@ -97,7 +97,7 @@ The core is organised in layers that match the TPer side of *Core Spec*
 
 ```
     ┌──────────────────────────────────────────────────────────────┐
-    │ Transports: drive.DriveIntf (in-process), socket (stage 3)   │
+    │ Transports: drive.DriveIntf (in-process), socket (stage 2)   │
     ├──────────────────────────────────────────────────────────────┤
     │ Interface layer:  IF-SEND / IF-RECV dispatch by ProtocolID,  │
     │   ComID validation, STACK_RESET, GET_COMID, L0 Discovery     │  Core Spec §3.3.2, §3.3.3, §3.3.6
@@ -150,13 +150,13 @@ tcg-storage-simulator/
 ├── go.mod                  stage 1: module github.com/mynetz/tcg-storage-simulator
 ├── pkg/simulator/          stage 1: public entry point, New() → drive.DriveIntf
 ├── internal/               stage 1 onwards: the TPer core
-└── cmd/                    stage 3: tper-emu and the QEMU stand-in
+└── cmd/                    stage 2: tper-emu; stage 3: the QEMU stand-in
 ```
 
 Only the entry point is public. The reusable building blocks (codecs,
 descriptors, UIDs) live in go-tcg-storage, and an internal core can change
 freely, or move into go-tcg-storage later. `cmd/` does not exist yet; it
-arrives with stage 3.
+arrives with stage 2.
 
 ---
 

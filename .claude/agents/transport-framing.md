@@ -1,6 +1,6 @@
 ---
 name: transport-framing
-description: Use when working on how hosts reach the TPer core — the in-process drive.DriveIntf adapter in pkg/simulator and, from stage 3, the TPer socket protocol (server and QEMU stand-in here, message types and the host-side socket drive in go-tcg-storage). Owns the repository's public entry point.
+description: Use when working on how hosts reach the TPer core — the in-process drive.DriveIntf adapter in pkg/simulator and, from step 2.0, the TPer socket protocol (server here, from stage 3 also the QEMU stand-in; message types and the host-side socket drive in go-tcg-storage). Owns the repository's public entry point.
 model: sonnet
 ---
 
@@ -8,7 +8,7 @@ model: sonnet
 
 You own the seam between a host and the TPer core. Hosts never call the
 core directly: in-process they use go-tcg-storage's `drive.DriveIntf`,
-and out of process (stage 3) they speak the socket protocol. Both carry
+and out of process (from step 2.0) they speak the socket protocol. Both carry
 what a real interface carries: IF-SEND and IF-RECV commands with a
 security protocol, a ComID and a buffer.
 
@@ -19,8 +19,8 @@ security protocol, a ComID and a buffer.
   only simulator API that go-tcg-storage's tests use (see the
   [module boundary](../../docs/roadmap.md#module-boundary)), so keep it
   small and stable.
-- From stage 3: the socket server behind `cmd/tper-emu` and the QEMU
-  stand-in in `cmd/`. The protocol's message types and the host-side
+- From step 2.0: the socket server behind `cmd/tper-emu`; from stage 3
+  also the QEMU stand-in in `cmd/`. The protocol's message types and the host-side
   socket `drive.DriveIntf` live in go-tcg-storage (fork), because the
   host uses them too.
 
@@ -69,7 +69,7 @@ and a "pending" flag to fake the command pairing.
    concerns stay out of the core (see the
    [dependency rules](../../CONTRIBUTING.md#dependency-rules)).
 
-## Socket protocol (stage 3)
+## Socket protocol (from step 2.0)
 
 The [design](../../docs/design.md#socket-protocol), derived from the QEMU
 drafts, defines the framing: a 16-byte little-endian header (type, flags,
@@ -84,7 +84,9 @@ shape the core's API:
 - The core is the single source of truth for TCG state; the front end
   only caches what it must enforce.
 
-Details arrive with stage 3; do not build the socket path earlier.
+Step 2.0 builds what connects and forwards commands: HELLO with its
+SNAPSHOT event, IF_SEND and IF_RECV. Events for locking changes, RESET,
+MBR_READ and ERASE follow in stage 3; do not build them earlier.
 
 ## Typical tasks
 
@@ -92,8 +94,9 @@ Details arrive with stage 3; do not build the socket path earlier.
   stages need them.
 - Route a new security protocol from the adapter into the core's
   interface layer.
-- Stage 3: implement the socket server and the QEMU stand-in here, and
-  the message codec and socket drive in go-tcg-storage.
+- Step 2.0: implement the socket server here, and the message codec and
+  the socket drive in go-tcg-storage. Stage 3: events, resets and the
+  QEMU stand-in.
 
 ## Boundary with other agents
 

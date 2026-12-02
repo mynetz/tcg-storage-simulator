@@ -28,7 +28,7 @@ from go-tpm-tools:
 - **In-process by default, external on request.** go-tpm's
   `testhelper.Open(t)` starts the simulator in-process, or an external
   simulator binary when `-tpm-sim-path` is set. We follow suit: the
-  in-process simulator comes first, `tper-emu` behind a socket in stage 3.
+  in-process simulator comes first, `tper-emu` behind a socket in step 2.0.
 - **Mutex-protected state machine** rather than goroutines and channels.
   Requests serialise; responses are buffered and delivered on the next
   IF-RECV. This keeps the state machine deterministic and tests cheap.
@@ -65,7 +65,7 @@ the scopes are deliberately narrow so agents do not compete for ownership.
 | [`session-layer`](.claude/agents/session-layer.md) | Session Manager, ControlSession/Session state, TSN/HSN, session reliability, method dispatch. |
 | [`table-store`](.claude/agents/table-store.md) | SPs, Object/Byte tables, ACE/ACL evaluation, life cycle states, Core Spec templates. |
 | [`pyrite-ssc`](.claude/agents/pyrite-ssc.md) | Pyrite SSC 2.01 personality: preconfiguration, Activate/Revert/RevertSP, feature descriptors 0x0303 and 0x0404. |
-| [`transport-framing`](.claude/agents/transport-framing.md) | How hosts reach the TPer core: the in-process `drive.DriveIntf` adapter, and from stage 3 the socket protocol. |
+| [`transport-framing`](.claude/agents/transport-framing.md) | How hosts reach the TPer core: the in-process `drive.DriveIntf` adapter, and from step 2.0 the socket protocol. |
 | [`testing`](.claude/agents/testing.md) | Test strategy: acceptance tests through go-tcg-storage, golden vectors, fuzzing. |
 
 When a change cuts across layers, coordinate: make the boundary contract
