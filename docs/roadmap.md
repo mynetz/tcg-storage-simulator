@@ -251,7 +251,7 @@ manageable.
 | `simulator.New` | simulator `pkg/simulator` | The only simulator API go-tcg-storage needs (go-tpm-tools: `simulator.Get`). |
 | `tper-emu` | simulator `cmd/` | The device side of the socket protocol (step 2.0). |
 | QEMU stand-in | simulator `cmd/` | A front end that plays QEMU's part (stage 3). |
-| Socket `drive.DriveIntf` | go-tcg-storage `pkg/drive` or a subpackage | The host side of the socket protocol, used by the command-line tools from step 2.0 (go-tpm: `transport/tcp`). |
+| Socket `drive.DriveIntf` | go-tcg-storage `pkg/drive`, its messages in `pkg/drive/tpersock` | The host side of the socket protocol, used by the command-line tools from step 2.0 (go-tpm: `transport/tcp`). |
 | Test helper | go-tcg-storage `internal/testhelper` | The only go-tcg-storage package that imports the simulator (go-tpm: `transport/testhelper`). |
 
 Consequences of the module cycle:

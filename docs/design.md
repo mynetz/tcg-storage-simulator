@@ -67,8 +67,8 @@ media, if it has any.
 | Profile | simulator `internal/tper` | The personality a TPer is created with | 1 |
 | In-process front end | simulator `pkg/simulator` | `drive.DriveIntf` for go-tcg-storage's tests | 1 |
 | Wire definitions | go-tcg-storage leaf packages | Level 0 Discovery, packets, tokens, UIDs, ComID management, socket messages | 1–3 |
-| Socket server | simulator, behind `cmd/tper-emu` | Speaks the socket protocol on behalf of the core | 2.0 |
-| Socket drive | go-tcg-storage `pkg/drive` or a subpackage | Front end for go-tcg-storage's tools and tests | 2.0 |
+| Socket server | simulator `internal/server`, behind `cmd/tper-emu` | Speaks the socket protocol on behalf of the core | 2.0 |
+| Socket drive | go-tcg-storage `pkg/drive`, its messages in `pkg/drive/tpersock` | Front end for go-tcg-storage's tools and tests | 2.0 |
 | QEMU stand-in | simulator `cmd/` | Front end for trying the emulator without QEMU | 3 |
 | Persistence and provisioning | simulator, behind `cmd/tper-emu` and `cmd/tper-setup` | State directory and profiles on disk | later |
 | QEMU front end | QEMU `hw/nvme` | The real controller | later, outside this repository |
@@ -266,6 +266,48 @@ cycle. It logs every request and reply with type, id, status and duration.
 Step 2.0 builds this server; feature negotiation and the events for
 locking changes follow in stage 3.
 
+### As built in step 2.0
+
+The messages live in go-tcg-storage's `pkg/drive/tpersock`, whose package
+documentation is the normative description of the implemented part. The
+socket drive lives in `pkg/drive`, because `drive.Open` creates it when the
+device path names a UNIX socket. The server is `internal/server` here, run
+by `cmd/tper-emu`.
+
+Settled while building it, where the draft leaves room:
+
+- Every reply has the layout of its request type, whatever its status, so
+  a receiver decodes every reply of a type the same way. A back end that
+  does not implement a request type replies with the status alone.
+- The server answers every request before a successful HELLO with
+  PROTOCOL_ERROR, and RESET and MBR_READ with UNSUPPORTED. HELLO fails
+  with INCOMPATIBLE for another major version or for a front end that
+  cannot take the Global range. The server uses no features and no erase
+  mechanisms, and takes the SSC of its reply from the core.
+- The server maps the core's errors: an unsupported security protocol to
+  UNSUPPORTED, an unsupported ComID to INVALID, and anything else to
+  INTERNAL_ERROR. Data or an allocation length beyond the negotiated
+  maximum transfer is INVALID.
+- A malformed payload is answered with PROTOCOL_ERROR and the connection
+  goes on. A broken frame, such as an oversized message or a reply from
+  the front end, ends the connection. Generations increase across
+  connections, so no two events of one emulator share one.
+- The socket drive announces version 1.0, no features, no erase
+  mechanisms, logical blocks of 512 bytes, a capacity of 0, room for one
+  range and a maximum transfer of 16 MiB, well above the 1 MiB ComPacket
+  buffers of go-tcg-storage. It rejects longer transfers with
+  `drive.ErrNotSupported`, as an NVMe controller rejects a transfer beyond
+  its maximum data transfer size.
+- The socket drive maps UNSUPPORTED and INVALID to `drive.ErrNotSupported`,
+  as QEMU completes them with Invalid Field in Command, and other statuses
+  to a `tpersock.StatusError`. After a protocol violation or a lost
+  connection it fails closed: commands on security protocols 0x01 and
+  0x02 return that error, while security protocol 0x00 is still answered.
+- The protocol carries no identity of the back end, so the socket drive
+  reports a fixed one: protocol "Socket", model "TPer emulator" and an
+  empty serial number. Tools that hash passwords with the serial number,
+  as sedutil does, hash them alike for every emulator.
+
 The QEMU stand-in plays QEMU's part when trying the emulator. It connects,
 sends HELLO with QEMU's feature set, sends a TCG command as IF_SEND and
 IF_RECV, applies the events to a range cache as QEMU would, and prints the
@@ -307,7 +349,7 @@ serialised, and MSID and PSID generation uses injected randomness.
 | --- | --- | --- | --- |
 | Core | unit tests, fuzzing | Interface layer, method semantics, access control, effects | 1 |
 | In-process | go-tcg-storage's host API through `pkg/simulator`, in both repositories | Real host flows without a VM | 1 |
-| Socket | go-tcg-storage's command-line tools against `tper-emu`, codec fuzzing | Real tool flows, forwarding | 2.0 |
+| Socket | go-tcg-storage's socket drive against the server, its command-line tools against `tper-emu` (`task gate`), codec and server fuzzing | Real tool flows, forwarding | 2.0 |
 | Socket | QEMU stand-in | Ordering, events, handshake | 3 |
 | Guest | QEMU with nvme-cli, sedutil-cli and go-tcg-storage's tools | The full stack | later |
 | Reference | TCG test case specifications, independent test suites | Conformance | later |
