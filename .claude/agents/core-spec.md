@@ -29,8 +29,9 @@ own code and design decisions on both sides:
     `pkg/core/feature`.
   - ComPacket / Packet / SubPacket headers, today unexported in
     `pkg/core`.
-  - ComID management payloads: GET_COMID, HANDLE_COMID_REQUEST,
-    VERIFY_COMID_VALID, STACK_RESET.
+  - ComID management payloads in `pkg/core/comid`: the Extended ComID of
+    GET_COMID, HANDLE_COMID_REQUEST, and the GET_COMID_RESPONSE answers
+    to VERIFY_COMID_VALID and STACK_RESET.
 
   These packages must not import `pkg/core` or any other host logic.
 - This repository, `internal/`:
@@ -38,7 +39,9 @@ own code and design decisions on both sides:
     ProtocolID, validates ComIDs, and routes payloads to the
     communications layer, the Level 0 Discovery response, or the
     ComID-management handler.
-  - ComID allocation and the ComID state machine.
+  - ComID management on the statically allocated ComIDs. Dynamic ComIDs
+    and GET_COMID are
+    [issue #5](https://github.com/mynetz/tcg-storage-simulator/issues/5).
   - Level 0 Discovery response assembly from the current TPer state.
   - The synchronous-communications state machine between the interface
     layer and the session layer.
@@ -73,10 +76,12 @@ PDF before writing normative comments.
 - §3.3.2 *The ComID* — what a ComID is, Extended ComID semantics.
 - §3.3.3 *ComID Management* — ComID assignments (Table 26) and states:
   - §3.3.3.1 Extended ComID semantics.
-  - §3.3.3.2 IF-SEND to Inactive or Unsupported Reserved ComID — must
-    discard silently.
-  - §3.3.3.3 IF-RECV to Inactive or Unsupported Reserved ComID —
-    "No Response Available" (Table 31, defined in §3.3.4.7.3).
+  - §3.3.3.2 IF-SEND and §3.3.3.3 IF-RECV to Inactive or Unsupported
+    Reserved ComID — "Other Invalid Command Parameter" for unsupported
+    reserved ComIDs. For inactive non-reserved ComIDs, a TPer with
+    dynamic ComIDs discards the IF-SEND and answers the IF-RECV with an
+    empty ComPacket whose extension is 0xFFFF; *Pyrite SSC* §3.3.3 also
+    allows "Other Invalid Command Parameter", which this TPer reports.
 - §3.3.4 *Protocol Layers* — Transport, Interface, TPer, Communication,
   Management, Session. Your code realises the first four. Figure 5
   illustrates the stack. The ComID management commands:
@@ -131,12 +136,16 @@ PDF before writing normative comments.
 5. **SubPacket padding is 4-byte** (§3.2.3.4). Pad on encode, skip on
    decode, but the SubPacket length field itself does **not** include
    padding.
-6. **ComID validity is checked before framing.** An IF-SEND to an
-   inactive ComID is silently discarded; an IF-RECV to one returns the
-   "No Response Available" ComPacket (Table 31).
+6. **ComID validity is checked before framing.** Commands on ComIDs that
+   the TPer does not serve fail at the interface level with "Other Invalid
+   Command Parameter" (§3.3.3.2, §3.3.3.3; *Pyrite SSC* §3.3.3).
 7. **STACK_RESET** aborts any in-progress session on the target ComID and
    resets the communication layer state (§3.3.4.7.5, Tables 35–37). Sessions
    are notified via the session-layer agent's hook.
+8. **GET_COMID_RESPONSE answers the latest HANDLE_COMID_REQUEST** on its
+   ComID, again on every read, except that a STACK_RESET response is
+   cleared once the host has read it entirely. Without a request, it is
+   "No Response Available" with all fields zero (§3.3.4.7, Table 31).
 
 ## Typical tasks you will be asked to do
 

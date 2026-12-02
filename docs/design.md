@@ -110,11 +110,13 @@ answers `UNSUPPORTED` or `INVALID`. Any other failure is an internal error.
 
 ### API
 
-Stage 1 needs only this:
+Stage 1 needs only this, and step 2.0 adds `SSC` for the HELLO reply of
+the socket server:
 
 ```go
 func New(p Profile) (*TPer, error)
 func (t *TPer) Protocols() []uint8
+func (t *TPer) SSC() feature.FeatureCode                                          // step 2.0
 func (t *TPer) IFSend(proto uint8, comID uint16, data []byte) error
 func (t *TPer) IFRecv(proto uint8, comID uint16, allocLen uint32) ([]byte, error)
 ```
