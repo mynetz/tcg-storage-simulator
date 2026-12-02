@@ -81,13 +81,14 @@ func (t *TPer) SSC() feature.FeatureCode {
 //   - data: the payload; its length is the transfer length.
 //
 // Returns nil once the command is processed, or an error wrapping
-// ErrUnsupportedProtocol, ErrUnsupportedComID or ErrInvalidTransferLength
-// for a command the TPer rejects at the interface level.
+// ErrUnsupportedProtocol, ErrUnsupportedComID, ErrInvalidTransferLength
+// or ErrInvalidCommandParameter for a command the TPer rejects at the
+// interface level.
 //
 // Level 0 Discovery defines no IF-SEND: the TPer takes the payload,
 // discards it and reports success (Core Spec §3.3.6.1). On security
-// protocol 0x02, an IF-SEND to a statically allocated ComID is a
-// HANDLE_COMID_REQUEST.
+// protocol 0x02, an IF-SEND to ComID 0x0004 is a TPER_RESET, and one to a
+// statically allocated ComID is a HANDLE_COMID_REQUEST.
 func (t *TPer) IFSend(proto uint8, comID uint16, data []byte) error {
 	t.mu.Lock()
 	defer t.mu.Unlock()
@@ -98,6 +99,9 @@ func (t *TPer) IFSend(proto uint8, comID uint16, data []byte) error {
 		}
 		return unsupportedComID(comID)
 	case ProtocolTPer:
+		if comID == comIDTPerReset {
+			return t.tperReset()
+		}
 		st, ok := t.staticComID(comID)
 		if !ok {
 			return unsupportedComID(comID)

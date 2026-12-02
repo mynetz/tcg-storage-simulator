@@ -329,6 +329,8 @@ func TestCommandFailures(t *testing.T) {
 		{name: "IF_RECV protocol 0x03", typ: tpersock.TypeIFRecv, p: ifRecv(0x03, 0x1000, 512), want: tpersock.StatusUnsupported},
 		// GET_COMID needs dynamic ComIDs, which the core does not have.
 		{name: "GET_COMID", typ: tpersock.TypeIFRecv, p: ifRecv(0x02, 0x0000, 512), want: tpersock.StatusInvalid},
+		// TPER_RESET is disabled in the factory state.
+		{name: "TPER_RESET", typ: tpersock.TypeIFSend, p: ifSend(0x02, 0x0004, 1), want: tpersock.StatusInvalid},
 		// A HANDLE_COMID_REQUEST is at least 8 bytes long.
 		{name: "HANDLE_COMID_REQUEST cut short", typ: tpersock.TypeIFSend, p: ifSend(0x02, 0x1000, 4), want: tpersock.StatusInvalid},
 		{name: "IF_SEND inactive ComID", typ: tpersock.TypeIFSend, p: ifSend(0x01, 0x1000, 1), want: tpersock.StatusInvalid},

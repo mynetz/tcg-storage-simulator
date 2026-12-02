@@ -10,7 +10,7 @@ import (
 // TestProfileValidate checks profiles against the rules of Pyrite SSC
 // 2.01.
 //
-// Ref: Pyrite SSC v2.01 §3.1.1.4, Table 6; §3.1.1.5.2.
+// Ref: Pyrite SSC v2.01 §3.1.1.4, Table 6; §3.1.1.5.2; §3.3.3, Table 12.
 func TestProfileValidate(t *testing.T) {
 	// with returns the default profile changed by edit.
 	with := func(edit func(*Profile)) Profile {
@@ -39,8 +39,11 @@ func TestProfileValidate(t *testing.T) {
 			valid: true,
 		},
 		{name: "no ComIDs", p: with(func(p *Profile) { p.NumComIDs = 0 })},
+		{name: "base ComID 0x0006", p: with(func(p *Profile) { p.BaseComID = 0x0006 }), valid: true},
 		{name: "base ComID 0x0000", p: with(func(p *Profile) { p.BaseComID = 0x0000 })},
 		{name: "base ComID 0x0001", p: with(func(p *Profile) { p.BaseComID = 0x0001 })},
+		{name: "base ComID 0x0004", p: with(func(p *Profile) { p.BaseComID = 0x0004 })},
+		{name: "base ComID 0x0005", p: with(func(p *Profile) { p.BaseComID = 0x0005 })},
 		{
 			name: "ComIDs beyond 0xFFFF",
 			p:    with(func(p *Profile) { p.BaseComID, p.NumComIDs = 0xFFFF, 2 }),

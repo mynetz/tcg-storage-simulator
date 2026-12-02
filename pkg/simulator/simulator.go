@@ -212,7 +212,7 @@ func allocLen(buf []byte) uint32 {
 // compares it with ==.
 func driveError(err error) error {
 	if errors.Is(err, tper.ErrUnsupportedProtocol) || errors.Is(err, tper.ErrUnsupportedComID) ||
-		errors.Is(err, tper.ErrInvalidTransferLength) {
+		errors.Is(err, tper.ErrInvalidTransferLength) || errors.Is(err, tper.ErrInvalidCommandParameter) {
 		return drive.ErrNotSupported
 	}
 	return err
