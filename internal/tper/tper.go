@@ -1,6 +1,10 @@
 package tper
 
-import "fmt"
+import (
+	"fmt"
+
+	"github.com/open-source-firmware/go-tcg-storage/pkg/core/feature"
+)
 
 // ProtocolTCG is the security protocol that carries Level 0 Discovery and
 // ComPackets.
@@ -43,6 +47,19 @@ func New(p Profile) (*TPer, error) {
 // protocol list.
 func (t *TPer) Protocols() []uint8 {
 	return []uint8{ProtocolTCG}
+}
+
+// SSC returns the Level 0 Discovery feature code of the Security
+// Subsystem Class that the TPer implements.
+//
+// Returns feature.CodePyriteV2, the code of the Pyrite SSC V2.00 feature
+// descriptor, because profiles describe Pyrite SSC 2.01 drives. Front ends
+// that report the SSC to their peers, such as the socket server in its
+// HELLO reply, ask the core instead of parsing Level 0 Discovery.
+//
+// Ref: Pyrite SSC v2.01 §3.1.1.4, Table 6.
+func (t *TPer) SSC() feature.FeatureCode {
+	return feature.CodePyriteV2
 }
 
 // IFSend processes one IF-SEND command.
