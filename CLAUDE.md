@@ -14,7 +14,8 @@ describes the components. Stage 1 is done: the simulator answers Level 0
 Discovery, and go-tcg-storage's tests open it through
 `internal/testhelper`. Step 2.0 is done as well: `cmd/tper-emu` serves the
 core on a UNIX socket, and go-tcg-storage's command-line tools reach it
-through `drive.Open`; `task gate` runs them against it. The earlier
+through `drive.Open`; `task gate` runs them against it. Step 2a added
+ComID management on the statically allocated ComIDs. The earlier
 implementation on `wip/phase-1-pyrite-ssc` is reference material: port
 from it selectively, never build on it.
 

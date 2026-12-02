@@ -32,6 +32,29 @@ fail() {
 	exit 1
 }
 
+# log_lines prints the number of lines in the log of tper-emu.
+log_lines() {
+	wc -l <"$work/tper-emu.log"
+}
+
+# expect_log waits for a line matching an extended regular expression in
+# the log of tper-emu, after a given line, and fails the gate if none
+# appears. tper-emu logs a request after its reply, so the line of a
+# tool's last request may arrive after the tool has exited.
+expect_log() { # after-line pattern what
+	tries=0
+	until tail -n "+$(($1 + 1))" "$work/tper-emu.log" | grep -Eq "$2"; do
+		tries=$((tries + 1))
+		[ "$tries" -le 50 ] || fail "$3"
+		sleep 0.1
+	done
+}
+
+# stack_reset matches the log line of a successful STACK_RESET of the base
+# ComID of the default profile, 0x1000: the only answer on that ComID
+# that carries 16 bytes, a response header and a status.
+stack_reset='type=IF_RECV id=[0-9]+ status=SUCCESS protocol=0x02 comid=0x1000 alloc_length=[0-9]+ length=16 '
+
 # Build tper-emu and the tools.
 "$GO" build -o "$work/" ./cmd/tper-emu
 dir=$("$GO" list -m -f '{{.Dir}}' "$module")
@@ -39,7 +62,7 @@ if [ -z "$dir" ]; then
 	"$GO" mod download "$module"
 	dir=$("$GO" list -m -f '{{.Dir}}' "$module")
 fi
-(cd "$dir" && "$GO" build -o "$work/" ./cmd/tcgdiskstat ./cmd/tcgsdiag)
+(cd "$dir" && "$GO" build -o "$work/" ./cmd/tcgdiskstat ./cmd/tcgsdiag ./cmd/sedlockctl)
 
 # Start tper-emu and wait for its socket.
 sock="$work/tper.sock"
@@ -62,9 +85,12 @@ grep -Eq 'TPer emulator +Socket +Pyrite 2 +l *$' "$work/tcgdiskstat.out" ||
 	fail "tcgdiskstat does not show a Pyrite SSC 2 drive with locking supported"
 
 # tcgsdiag lists the security protocols every SSC requires and shows the
-# Level 0 Discovery of the default profile. Its later checks need the
-# steps after 2.0 and fail until then; it reports them and exits with 0.
+# Level 0 Discovery of the default profile. The drive has no dynamic
+# ComIDs, so tcgsdiag cannot allocate one and uses the base ComID, whose
+# stack it resets before its control session. Its later checks need the
+# steps after 2a and fail until then; it reports them and exits with 0.
 echo ">> tcgsdiag $sock"
+before=$(log_lines)
 "$work/tcgsdiag" "$sock" >"$work/tcgsdiag.out" 2>&1 ||
 	fail "tcgsdiag failed: $(cat "$work/tcgsdiag.out")"
 cat "$work/tcgsdiag.out"
@@ -74,9 +100,20 @@ for want in \
 	'BaseComID: (uint16) 4096' \
 	'NumComID: (uint16) 1' \
 	'LockingSupported: (bool) true' \
-	'SupportedMechanisms: (feature.DataRemovalMechanism) 1'; do
+	'SupportedMechanisms: (feature.DataRemovalMechanism) 1' \
+	'Unable to auto-allocate ComID: operation is not supported' \
+	'Creating control session with ComID 0x00001000'; do
 	grep -Fq "$want" "$work/tcgsdiag.out" || fail "tcgsdiag does not report \"$want\""
 done
+expect_log "$before" "$stack_reset" "tcgsdiag did not reset the stack of the base ComID"
+
+# sedlockctl falls back to the base ComID as well and resets its stack
+# before its control session, which fails until step 2b.
+echo ">> sedlockctl $sock list"
+before=$(log_lines)
+PASS=gate "$work/sedlockctl" "$sock" list >"$work/sedlockctl.out" 2>&1 || true
+cat "$work/sedlockctl.out"
+expect_log "$before" "$stack_reset" "sedlockctl did not reset the stack of the base ComID"
 
 # tper-emu stops on SIGTERM with status 0 and removes its socket.
 kill "$emu"

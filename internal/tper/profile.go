@@ -45,15 +45,16 @@ func Pyrite() Profile {
 //
 // The rules are the SHALLs of the specification that profile values can
 // violate. The ComID range must also stay clear of the reserved ComIDs
-// 0x0000 and 0x0001, because the core dispatches ComID 0x0001 to Level 0
-// Discovery.
+// that select commands of their own: GET_COMID (0x0000), Level 0
+// Discovery (0x0001), TPER_RESET (0x0004) and the Block SID Authentication
+// command (0x0005), which Pyrite makes mandatory (§2.10).
 //
-// Ref: Pyrite SSC v2.01 §3.1.1.4, Table 6; §3.1.1.5.2.
+// Ref: Pyrite SSC v2.01 §3.1.1.4, Table 6; §3.1.1.5.2; §3.3.3, Table 12.
 func (p Profile) validate() error {
 	switch {
 	case p.NumComIDs == 0:
 		return fmt.Errorf("%w: the number of ComIDs must be at least 1", ErrInvalidProfile)
-	case p.BaseComID < 0x0002:
+	case p.BaseComID < 0x0006:
 		return fmt.Errorf("%w: base ComID 0x%04x is reserved", ErrInvalidProfile, p.BaseComID)
 	case uint32(p.BaseComID)+uint32(p.NumComIDs)-1 > 0xFFFF:
 		return fmt.Errorf("%w: %d ComIDs from 0x%04x exceed 0xFFFF",

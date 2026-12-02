@@ -126,7 +126,7 @@ as well as with the Go tests; the Gate column names both.
 | Step | TPer behaviour | Shared definitions in go-tcg-storage | Gate |
 | --- | --- | --- | --- |
 | 2.0 Simulation target | `cmd/tper-emu` serves the core on a UNIX socket | Socket messages for connecting and forwarding commands; a socket drive; `drive.Open` connects to a UNIX socket | `tcgdiskstat` and `tcgsdiag` show the simulator's Level 0 Discovery |
-| 2a ComID management | GET_COMID, VERIFY_COMID_VALID, STACK_RESET, TPER_RESET; ComID states; security protocol 0x02 in `pkg/simulator`'s supported list | ComID management payloads (*Core Spec* §3.3.4.3.1, §3.3.4.7) | `core.GetComID`, `core.StackReset`; the ComID checks of `tcgsdiag` |
+| 2a ComID management | VERIFY_COMID_VALID and STACK_RESET on the static ComIDs; GET_COMID and TPER_RESET rejected; security protocol 0x02 in `pkg/simulator`'s supported list | ComID management payloads (*Core Spec* §3.3.4.3.1, §3.3.4.7) | `core.IsComIDValid` and `core.StackReset` on the base ComID; `tcgsdiag` and `sedlockctl` reset its stack before their control session |
 | 2b Control session | ComPacket handling, synchronous IF-RECV, Properties | Exported packet headers (finding 5), hardened token decoder (finding 4), status codes | `core.NewControlSession`; the control session checks of `tcgsdiag` |
 | 2c Sessions | StartSession and SyncSession, EndOfSession, CloseSession | Session Manager arguments | `ControlSession.NewSession`, `Session.Close`; the session checks of `tcgsdiag` |
 | 2d Admin SP | Typed tables, C_PIN (MSID, SID), Get, Set, Next, Authenticate, access control | UIDs for tables, rows and columns | Read the MSID, authenticate as SID, take ownership; the Admin SP checks of `tcgsdiag` |
@@ -181,6 +181,49 @@ Open until the step is implemented:
 - How to raise socket support in `drive.Open` with the maintainers of
   go-tcg-storage.
 
+### Step 2a: ComID management
+
+ComID management works on the statically allocated ComIDs that the Pyrite
+SSC V2.00 descriptor reports. A host verifies such a ComID and resets its
+synchronous protocol stack over security protocol 0x02 (*Core Spec*
+§3.3.4.7).
+
+go-tcg-storage:
+
+- The ComID management payloads: the Extended ComID of GET_COMID, the
+  HANDLE_COMID_REQUEST request, and the GET_COMID_RESPONSE answers for
+  VERIFY_COMID_VALID and STACK_RESET, "No Response Available" and
+  "Pending" (*Core Spec* §3.3.4.3.1, §3.3.4.7, Tables 28 and 31–37).
+  Fuzzed.
+- `core.HandleComIDRequest`, `IsComIDValid` and `StackReset` parse
+  responses with them. Today a response that announces more data than the
+  buffer holds, or that carries no data, panics the host.
+
+Simulator:
+
+- VERIFY_COMID_VALID and STACK_RESET on the static ComIDs, with the latest
+  response kept per ComID for GET_COMID_RESPONSE.
+- GET_COMID, TPER_RESET and every other ComID on security protocol 0x02
+  are rejected at the interface level.
+
+Decided for this step:
+
+- Static ComIDs only. *Pyrite SSC* leaves dynamic ComID management to the
+  vendor (Table 4), and drives such as the WD PC SN740 lack it. GET_COMID
+  is rejected with "Other Invalid Command Parameter" (*Core Spec*
+  §3.3.3.3), so `core.GetComID` fails and `tcgsdiag` falls back to the
+  base ComID, as on those drives. Dynamic ComIDs are
+  [issue #5](https://github.com/mynetz/tcg-storage-simulator/issues/5).
+- Static ComIDs stay Active (*Pyrite SSC* §3.3.3). Without sessions,
+  VERIFY_COMID_VALID reports them as Issued, and every other Extended
+  ComID as Invalid.
+- TPER_RESET is rejected with "Other Invalid Command Parameter": it is
+  disabled while TPerInfo's ProgrammaticResetEnable is FALSE, as
+  preconfigured (*Pyrite SSC* §3.2.3; §4.2.3.1, Table 25), and SID can set
+  that only from step 2d.
+- Commands on ComIDs that the TPer does not serve are rejected with "Other
+  Invalid Command Parameter", which *Pyrite SSC* §3.3.3 allows.
+
 ### Facts checked against the specifications
 
 - *Pyrite SSC* v2.01 §2.10 makes the Block SID Authentication and PSID
@@ -225,6 +268,8 @@ Simulator:
 Not planned in detail yet:
 
 - Persistent state and provisioning (`tper-setup`).
+- Dynamic ComID management
+  ([issue #5](https://github.com/mynetz/tcg-storage-simulator/issues/5)).
 - Shadow MBR reads over the socket, erase and fail-closed behaviour.
 - The QEMU front end itself.
 - Opalite and Opal 2.x.

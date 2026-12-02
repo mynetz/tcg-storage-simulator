@@ -207,10 +207,12 @@ func allocLen(buf []byte) uint32 {
 //
 // Returns drive.ErrNotSupported for commands the core rejects at the
 // interface level, which an NVMe drive answers with Invalid Field in
-// Command, and err otherwise. drive.ErrNotSupported is returned unwrapped,
-// because go-tcg-storage compares it with ==.
+// Command (SIIS v1.20 §6.5, Table 25), and err otherwise.
+// drive.ErrNotSupported is returned unwrapped, because go-tcg-storage
+// compares it with ==.
 func driveError(err error) error {
-	if errors.Is(err, tper.ErrUnsupportedProtocol) || errors.Is(err, tper.ErrUnsupportedComID) {
+	if errors.Is(err, tper.ErrUnsupportedProtocol) || errors.Is(err, tper.ErrUnsupportedComID) ||
+		errors.Is(err, tper.ErrInvalidTransferLength) || errors.Is(err, tper.ErrInvalidCommandParameter) {
 		return drive.ErrNotSupported
 	}
 	return err

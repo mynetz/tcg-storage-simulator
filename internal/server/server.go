@@ -408,16 +408,19 @@ func (c *conn) ifRecv(payload []byte) answer {
 //   - attrs: describe the request in its log record.
 //
 // Returns a failure with UNSUPPORTED for a security protocol the core does
-// not implement, INVALID for a ComID it does not serve, and
-// INTERNAL_ERROR for any other error. An NVMe front end completes the
-// first two with Invalid Field in Command, as a drive does for commands it
-// rejects at the interface level.
+// not implement; INVALID for a ComID it does not serve, a transfer length
+// the command does not allow, or another invalid command parameter; and
+// INTERNAL_ERROR for any other error. An NVMe front end completes
+// UNSUPPORTED and INVALID with Invalid Field in Command, as a drive does
+// for commands it rejects at the interface level (SIIS v1.20 §6.5,
+// Table 25).
 func coreFailure(err error, attrs []any) answer {
 	status := tpersock.StatusInternalError
 	switch {
 	case errors.Is(err, tper.ErrUnsupportedProtocol):
 		status = tpersock.StatusUnsupported
-	case errors.Is(err, tper.ErrUnsupportedComID):
+	case errors.Is(err, tper.ErrUnsupportedComID), errors.Is(err, tper.ErrInvalidTransferLength),
+		errors.Is(err, tper.ErrInvalidCommandParameter):
 		status = tpersock.StatusInvalid
 	}
 	return failure(status, append(attrs, "error", err)...)

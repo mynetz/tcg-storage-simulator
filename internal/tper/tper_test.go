@@ -17,11 +17,12 @@ func newTPer(t *testing.T) *TPer {
 	return tp
 }
 
-// TestProtocols checks the security protocols the core implements.
+// TestProtocols checks the security protocols the core implements: both
+// that the Core Spec defines and every SSC requires.
 //
-// Ref: Core Spec §3.3, Table 25.
+// Ref: Core Spec §3.3, Table 25; Pyrite SSC v2.01 §3.3.2.
 func TestProtocols(t *testing.T) {
-	if got, want := newTPer(t).Protocols(), []uint8{ProtocolTCG}; !reflect.DeepEqual(got, want) {
+	if got, want := newTPer(t).Protocols(), []uint8{ProtocolTCG, ProtocolTPer}; !reflect.DeepEqual(got, want) {
 		t.Errorf("Protocols = %v, want %v", got, want)
 	}
 }
@@ -39,7 +40,8 @@ func TestIFSendLevel0Discovery(t *testing.T) {
 // TestUnsupportedCommands checks the errors for commands the core does
 // not implement.
 //
-// Ref: Core Spec §3.3.3.2, §3.3.3.3.
+// Ref: Core Spec §3.3, Table 25; §3.3.3.2, §3.3.3.3; Pyrite SSC v2.01
+// §3.3.3.
 func TestUnsupportedCommands(t *testing.T) {
 	tests := []struct {
 		name  string
@@ -49,10 +51,14 @@ func TestUnsupportedCommands(t *testing.T) {
 	}{
 		// Security protocol 0x00 belongs to the front end.
 		{name: "protocol 0x00", proto: 0x00, comID: 0x0000, want: ErrUnsupportedProtocol},
-		{name: "protocol 0x02", proto: 0x02, comID: 0x0000, want: ErrUnsupportedProtocol},
+		{name: "protocol 0x03", proto: 0x03, comID: 0x1000, want: ErrUnsupportedProtocol},
 		{name: "protocol 0xEE", proto: 0xEE, comID: 0x0001, want: ErrUnsupportedProtocol},
 		{name: "base ComID", proto: ProtocolTCG, comID: 0x1000, want: ErrUnsupportedComID},
 		{name: "reserved ComID", proto: ProtocolTCG, comID: 0x0000, want: ErrUnsupportedComID},
+		// GET_COMID needs dynamic ComIDs, which the TPer does not have.
+		{name: "GET_COMID", proto: ProtocolTPer, comID: 0x0000, want: ErrUnsupportedComID},
+		{name: "Level 0 Discovery on protocol 0x02", proto: ProtocolTPer, comID: 0x0001, want: ErrUnsupportedComID},
+		{name: "inactive ComID", proto: ProtocolTPer, comID: 0x1001, want: ErrUnsupportedComID},
 	}
 	tp := newTPer(t)
 	for _, tc := range tests {
