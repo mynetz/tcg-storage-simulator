@@ -154,6 +154,11 @@ spec section.
 
 ## Common pitfalls
 
+- Answering `Properties` without the HostProperties. If the host sent
+  them, the TPer SHALL respond with all host properties it supports
+  (*Core Spec* §5.2.2.3). go-tcg-storage's `core.NewControlSession`
+  rejects a response without them; the earlier implementation failed
+  exactly here.
 - Forgetting that an **empty ComPacket is a legal poll response** on
   synchronous protocol. Do not require a Packet or a method on every
   IF-RECV.

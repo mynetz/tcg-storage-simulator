@@ -124,6 +124,11 @@ use.
    structure beyond the spec's high/low split for tables vs rows.
 2. **Column types are enforced on Set** per §3.2.1.4. `INVALID_PARAMETER`
    is the right status for type mismatches; do not silently coerce.
+   Cells keep their type, and `Get` returns the matching atom: integer
+   atoms for integer columns, byte atoms for byte columns.
+   go-tcg-storage's table parsers type-assert `uint` and `[]byte`
+   (e.g. LockingInfo `MaxRanges`), so the earlier implementation's
+   raw-byte cells would fail there.
 3. **Access control is evaluated per `(Object UID, Column, Method)`**
    tuple. An ACL is a list of ACEs; a request passes if **any** ACE
    evaluates true under the currently authenticated set of authorities

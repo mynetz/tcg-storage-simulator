@@ -42,7 +42,11 @@ Pyrite's normative constraints.
   mandatory (Core Spec §3.3.10).
 - §2.4 Authentication, §2.5 Table Management, §2.6 Access Control &
   Personalization, §2.7 Issuance.
-- §2.8 SSC Discovery, §2.9 MBR Shadowing, §2.10 Mandatory Feature Sets.
+- §2.8 SSC Discovery, §2.9 MBR Shadowing (optional; components marked
+  "MBR O").
+- §2.10 Mandatory Feature Sets — Block SID Authentication and PSID. The
+  Block SID command is an IF-SEND on ProtocolID 0x02, ComID 0x0005
+  (*Block SID* feature set).
 
 ### Pyrite SSC features (§3)
 
@@ -56,7 +60,10 @@ Pyrite's normative constraints.
     Enabled definitions.
   - §3.1.1.4 **Pyrite SSC V2.00 Feature** (feature code **0x0303**,
     Table 6). Carries BaseComID, NumberComIDs, InitialC_PIN_SIDIndicator,
-    BehaviorC_PIN_SIDOnRevert.
+    BehaviorC_PIN_SIDOnRevert. Bytes 8–12 are reserved (5 bytes), so the
+    two C_PIN_SID fields are bytes 13 and 14. go-tcg-storage's struct
+    reserves only 4 bytes (roadmap finding 1); fix it there, pinned by a
+    golden vector, before encoding with it.
   - §3.1.1.5 **Supported Data Removal Mechanism Feature**
     (feature code **0x0404**, Tables 7–10).
     - §3.1.1.5.1 Processing definition.
