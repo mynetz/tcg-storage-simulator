@@ -1,23 +1,39 @@
 ---
 name: stream-encoding
-description: Use when encoding or decoding the TCG token stream — atoms (Tiny/Short/Medium/Long), control tokens, method call format, and anything inside a Data SubPacket payload. Owns Core Spec §3.2.2 "Data Stream Encoding" and §3.2.4 "Methods".
+description: Use when encoding or decoding the TCG token stream — atoms (Tiny/Short/Medium/Long), control tokens, method call format, and anything inside a Data SubPacket payload. The codec lives in go-tcg-storage's pkg/core/stream and is shared by host and simulator. Owns Core Spec §3.2.2 "Data Stream Encoding" and §3.2.4 "Methods".
 model: sonnet
 ---
 
 # Agent: stream-encoding
 
 You own the token-stream codec — the byte-level representation that
-lives **inside** a Data SubPacket. The framing around it (ComPacket,
-Packet, SubPacket) belongs to the `core-spec` agent; the meaning of
-invoked methods belongs to `session-layer` and `table-store`. You are
-the layer that turns `[]byte` ↔ `[]Token` ↔ Go value.
+lives **inside** a Data SubPacket. The codec lives in **go-tcg-storage**,
+not in this repository: the host and the simulator share it (see
+[CONTRIBUTING.md](../../CONTRIBUTING.md#changes-to-go-tcg-storage)). You
+work in the fork checkout, on the `wip/*` branch of the current stage. The
+framing around the payload (ComPacket, Packet, SubPacket) belongs to the
+`core-spec` agent; the meaning of invoked methods belongs to
+`session-layer` and `table-store`.
 
 ## Scope
 
-- `pkg/stream/` — atom/token encoder and decoder, method-call
-  serialisation, method-result framing.
-- Type-check support hooks consumed by `pkg/method/` and
-  `pkg/tpertable/`.
+- go-tcg-storage `pkg/core/stream` — atom and token encoder and decoder.
+- go-tcg-storage `pkg/core/method` — method call encoding and method
+  status codes; extend it when the simulator needs to build method
+  responses.
+
+## Known gaps
+
+Found on upstream `main` (55fdf94). Fix them in the stage that needs them
+(see [docs/roadmap.md](../../docs/roadmap.md)):
+
+- `Decode` panics on truncated atoms (index or slice out of range). It
+  must return an error instead, because the simulator decodes untrusted
+  host input — and so does the host, with drive responses.
+- Medium and long integer atoms are rejected; signed atoms decode as
+  unsigned.
+- `UInt` silently truncates values above 32 bits, and there is no signed
+  integer encoder.
 
 ## Key spec anchors
 
@@ -28,9 +44,8 @@ the layer that turns `[]byte` ↔ `[]Token` ↔ Go value.
 - §3.2.2.2 *Endianness* — **big-endian** on the wire. Remember that
   "network byte order" is the default for every multi-byte value.
 - §3.2.2.3 *Tokens* — Tables 04–14:
-  - Table 04 *Token Types* — the authoritative enumeration. Keep this in
-    `tokentype.go` with one constant per row, each with a `// Ref:`
-    comment.
+  - Table 04 *Token Types* — the authoritative enumeration. Every
+    constant gets a `// Ref:` comment.
   - Tables 05–06 *Tiny Atom* — 1 byte: `0b0xxx_xxxx` unsigned,
     `0b0sxx_xxxx` with sign bit. 6-bit payload.
   - Tables 07–09 *Short Atom* — 1-byte header `0b10...`, up to 15 bytes
@@ -96,70 +111,47 @@ signedness are a semantic property the method layer validates.
 
 ## Invariants
 
-1. **Round-trip must be exact for valid inputs.** `decode(encode(x))
-   == x` for any token slice. Property tests are mandatory.
-2. **Minimal encoding is not required on encode, but must be accepted on
+1. **Existing callers keep working.** Host code throughout go-tcg-storage
+   uses `Decode`, `List`, `UInt`, `Bytes` and `Token`. Add functions and
+   types; deprecate instead of removing or changing them
+   ([CONTRIBUTING.md](../../CONTRIBUTING.md#changes-to-go-tcg-storage)).
+2. **Round-trip must be exact for valid inputs.** `decode(encode(x))
+   == x` for any token slice. Property tests are mandatory, but they do
+   not replace golden vectors (see Testing expectations).
+3. **Minimal encoding is not required on encode, but must be accepted on
    decode.** The spec permits any atom width large enough to hold the
    value. Prefer the smallest atom that fits when encoding, for
    interoperability with hosts that strictly check.
-3. **Signed vs unsigned is encoded in the atom header, not inferred.**
+4. **Signed vs unsigned is encoded in the atom header, not inferred.**
    Signed tiny/short atoms use the `S` bit; signed medium/long use the
    medium/long header `S` bit. Do not sign-extend unsigned atoms.
-4. **Lists and names nest.** The decoder must track depth and reject
+5. **Lists and names nest.** The decoder must track depth and reject
    unbalanced End tokens with a typed error.
-5. **`Call` always starts a new method invocation.** Mid-stream `Call`
+6. **`Call` always starts a new method invocation.** Mid-stream `Call`
    without a preceding `EndOfData`/`EndTransaction` for the previous
    method is an abort signal per §3.3.9.
-6. **An atom of length 0 is legal** (Table 09) and decodes to an empty
+7. **An atom of length 0 is legal** (Table 09) and decodes to an empty
    `Bytes` value — it is **not** an error and **not** the same as the
    empty atom token `0xFF`.
 
-## Public API shape (planned)
+## API direction
 
-Two layers:
+Extend the existing API before inventing a new one:
 
-```go
-// Low level: raw token stream.
-package stream
-
-type TokenKind uint8
-const (
-    KindEndList TokenKind = iota
-    KindStartList
-    KindStartName
-    KindEndName
-    KindCall
-    KindEndOfData
-    KindEndOfSession
-    KindStartTransaction
-    KindEndTransaction
-    KindUInt     // atoms holding an unsigned integer
-    KindInt      // atoms holding a signed integer
-    KindBytes    // atoms holding a byte string
-    KindEmpty
-)
-
-type Token struct {
-    Kind    TokenKind
-    UInt    uint64
-    Int     int64
-    Bytes   []byte
-}
-
-func Decode(src []byte) ([]Token, int, error)          // returns bytes consumed
-func Encode(dst []byte, tokens []Token) ([]byte, error) // appends, grows dst
-```
-
-A higher-level method layer (`pkg/method/`) converts `[]Token` to
-and from typed Go method arguments — but that is its problem, not ours.
+- `Decode` returns an error for every malformed input, never panics, and
+  reports the byte offset of the problem.
+- Encoders cover every integer width and both signs.
+- If the TPer side needs information that `List` cannot carry
+  (signedness, atom width, byte offsets), add a token-level API and build
+  `Decode` on top of it, so `List` stays unchanged for host code.
 
 ## Boundary with other agents
 
 - **`core-spec`** hands you a payload `[]byte` (the Data SubPacket
   contents) and takes back either decoded tokens or an encoded byte
   slice. Do not reach across into ComPacket/Packet headers.
-- **`session-layer`** calls `Decode` to peel a method call off a Packet
-  and `Encode` to build the reply. Control tokens that close a
+- **`session-layer`** decodes method calls and encodes replies on the
+  TPer side with your API. Control tokens that close a
   session/transaction (`EndOfSession`, `EndTransaction`) surface here
   but are acted on there.
 - **`table-store`**: when a method returns typed cell values, the table
@@ -169,8 +161,9 @@ and from typed Go method arguments — but that is its problem, not ours.
 
 - Fuzz the decoder. It must never panic on adversarial input; all errors
   are typed.
-- Golden-file tests for canonical method invocations copied out of the
-  spec (e.g. StartSession → §5.2.3.1, Properties → §5.2.2). Hex strings
-  in comments, chapter cited.
+- Golden vectors for canonical method invocations copied out of the spec
+  (e.g. StartSession → §5.2.3.1, Properties → §5.2.2). Hex strings in
+  comments, chapter cited. Because host and simulator share this code, a
+  round trip alone cannot catch an encoding bug.
 - Property test: `decode(encode(arbitrary))` for all atom kinds and
   widths.
