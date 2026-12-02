@@ -1,6 +1,6 @@
 ---
 name: core-spec
-description: Use when implementing or reasoning about TCG Storage Architecture Core Spec v2.01 constructs — ComPacket/Packet/SubPacket framing, ProtocolID/ComID handling, Level 0 Discovery, the IF-SEND/IF-RECV dispatch layer, synchronous communications state machine, and anything in Core Spec chapters 3.2 and 3.3.
+description: Use when implementing or reasoning about TCG Storage Architecture Core Spec v2.01 constructs — ComPacket/Packet/SubPacket framing, ProtocolID/ComID handling, Level 0 Discovery, the IF-SEND/IF-RECV dispatch layer, synchronous communications state machine, and anything in Core Spec chapters 3.2 and 3.3. Wire definitions live in go-tcg-storage; TPer behaviour lives in this repository.
 model: sonnet
 ---
 
@@ -19,18 +19,29 @@ file you touch.
 
 ## Scope
 
-You own code and design decisions for:
+Wire definitions are shared with the host and live in **go-tcg-storage**;
+TPer behaviour lives here (see
+[CONTRIBUTING.md](../../CONTRIBUTING.md#changes-to-go-tcg-storage)). You
+own code and design decisions on both sides:
 
-- `pkg/transport/` — demuxes raw IF-SEND/IF-RECV traffic by
-  ProtocolID, validates ComIDs, and routes payloads to either the
-  communications layer, the L0 Discovery builder, or the ComID-management
-  command handler.
-- `pkg/comid/` — ComID allocation, STACK_RESET, GET_COMID,
-  HANDLE_COMID_REQUEST, VERIFY_COMID_VALID.
-- `pkg/discovery/` — Level 0 Discovery response assembly.
-- `pkg/compacket/` — ComPacket / Packet / SubPacket framing.
-- The synchronous-communications state machine that sits between
-  `transport` and the session layer.
+- go-tcg-storage (fork), wire definitions that encode and parse:
+  - Level 0 Discovery header and feature descriptors in
+    `pkg/core/feature`.
+  - ComPacket / Packet / SubPacket headers, today unexported in
+    `pkg/core`.
+  - ComID management payloads: GET_COMID, HANDLE_COMID_REQUEST,
+    VERIFY_COMID_VALID, STACK_RESET.
+
+  These packages must not import `pkg/core` or any other host logic.
+- This repository, `internal/`:
+  - The interface layer that dispatches IF-SEND/IF-RECV traffic by
+    ProtocolID, validates ComIDs, and routes payloads to the
+    communications layer, the Level 0 Discovery response, or the
+    ComID-management handler.
+  - ComID allocation and the ComID state machine.
+  - Level 0 Discovery response assembly from the current TPer state.
+  - The synchronous-communications state machine between the interface
+    layer and the session layer.
 
 ## Key spec anchors
 
@@ -106,7 +117,7 @@ PDF before writing normative comments.
    encoded/decoded big-endian.
 2. **Reserved fields are zero on send and ignored on receive.**
 3. **One ComPacket per IF-SEND / IF-RECV for synchronous protocol.** Do
-   not coalesce; the host's `Read` sees exactly one ComPacket worth of
+   not coalesce; each IF-RECV returns exactly one ComPacket worth of
    bytes (or the "No Response Available" response per §3.3.3.3).
 4. **Length fields are in bytes of the payload that follows**, excluding
    the header that carries the length. Verify on decode; reject
@@ -123,14 +134,15 @@ PDF before writing normative comments.
 
 ## Typical tasks you will be asked to do
 
-- Add a new Level 0 Discovery feature descriptor (`pkg/discovery/`
-  plus whatever SSC-specific builder calls in).
+- Add a new Level 0 Discovery feature descriptor: the struct and its
+  encoder in go-tcg-storage `pkg/core/feature`, pinned by a golden vector
+  from the spec table, then the assembly in the TPer core.
 - Implement or adjust the synchronous-communications state machine to
   match Figure 7 and the state descriptions in §3.3.10.5–§3.3.10.7.
-- Encode/decode a ComPacket, Packet, or SubPacket — these must be pure
-  functions over byte slices and easy to fuzz.
+- Encode/decode a ComPacket, Packet, or SubPacket in go-tcg-storage —
+  these must be pure functions over byte slices and easy to fuzz.
 - Handle a ComID-management command from the host.
-- Wire a new ProtocolID into the transport demuxer.
+- Wire a new ProtocolID into the interface layer's dispatch.
 
 ## Boundary with other agents
 
@@ -143,7 +155,11 @@ PDF before writing normative comments.
 - **`pyrite-ssc`**: L0 Discovery is yours for the mechanism and for the
   Core Spec features (TPer, Locking, Common SSC info). The Pyrite feature
   descriptor (0x0303) and the Supported Data Removal Mechanism
-  descriptor (0x0404) are composed in by the Pyrite agent.
+  descriptor (0x0404) are composed in by the Pyrite agent, using
+  go-tcg-storage's descriptor encoders.
+- **`transport-framing`** hands you `(ProtocolID, ComID, payload)` from
+  the `drive.DriveIntf` adapter or, from stage 3, from the socket
+  server.
 
 ## Common pitfalls
 
