@@ -74,13 +74,29 @@ func (t *TPer) IFSend(proto uint8, comID uint16, _ []byte) error {
 // Parameters:
 //   - proto: the security protocol.
 //   - comID: the ComID from the SP Specific field.
-//   - the allocation length, unnamed: no command the core implements
-//     returns data yet.
+//   - allocLen: the allocation length of the command in bytes.
 //
-// Returns an error wrapping ErrUnsupportedProtocol or ErrUnsupportedComID.
-func (t *TPer) IFRecv(proto uint8, comID uint16, _ uint32) ([]byte, error) {
+// Returns the response, at most allocLen bytes long, or an error wrapping
+// ErrUnsupportedProtocol or ErrUnsupportedComID. The front end copies the
+// response into the host buffer and pads the rest.
+//
+// A Level 0 Discovery response longer than the allocation length is
+// truncated (Core Spec §3.3.6.2).
+func (t *TPer) IFRecv(proto uint8, comID uint16, allocLen uint32) ([]byte, error) {
 	if proto != ProtocolTCG {
 		return nil, fmt.Errorf("%w: 0x%02x", ErrUnsupportedProtocol, proto)
 	}
-	return nil, fmt.Errorf("%w: 0x%04x", ErrUnsupportedComID, comID)
+	switch comID {
+	case comIDLevel0Discovery:
+		resp, err := t.level0()
+		if err != nil {
+			return nil, err
+		}
+		if uint64(len(resp)) > uint64(allocLen) {
+			resp = resp[:allocLen]
+		}
+		return resp, nil
+	default:
+		return nil, fmt.Errorf("%w: 0x%04x", ErrUnsupportedComID, comID)
+	}
 }
