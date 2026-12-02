@@ -67,8 +67,8 @@ media, if it has any.
 | Profile | simulator `internal/tper` | The personality a TPer is created with | 1 |
 | In-process front end | simulator `pkg/simulator` | `drive.DriveIntf` for go-tcg-storage's tests | 1 |
 | Wire definitions | go-tcg-storage leaf packages | Level 0 Discovery, packets, tokens, UIDs, ComID management, socket messages | 1–3 |
-| Socket server | simulator, behind `cmd/tper-emu` | Speaks the socket protocol on behalf of the core | 3 |
-| Socket drive | go-tcg-storage `pkg/drive` or a subpackage | Front end for go-tcg-storage's tools and tests | 3 |
+| Socket server | simulator `internal/server`, behind `cmd/tper-emu` | Speaks the socket protocol on behalf of the core | 2.0 |
+| Socket drive | go-tcg-storage `pkg/drive`, its messages in `pkg/drive/tpersock` | Front end for go-tcg-storage's tools and tests | 2.0 |
 | QEMU stand-in | simulator `cmd/` | Front end for trying the emulator without QEMU | 3 |
 | Persistence and provisioning | simulator, behind `cmd/tper-emu` and `cmd/tper-setup` | State directory and profiles on disk | later |
 | QEMU front end | QEMU `hw/nvme` | The real controller | later, outside this repository |
@@ -88,8 +88,17 @@ SECURITY PROTOCOL IN command of SPC-4 and the NVMe Security Receive command
 define it (*SIIS* §4.6.1, §6.6.2), and there is no IF-SEND for it (*SIIS*
 §4.3.1, Table 12 and §6.3.1, Table 23). In the drafts QEMU answers it, so
 every front end does.
-The supported security protocol list holds 0x00 plus the protocols the core
-implements: 0x01 from stage 1, 0x02 from stage 2a.
+
+Every SSC requires IF-RECV on security protocols 0x00, 0x01 and 0x02, and
+IF-SEND on 0x01 and 0x02 (*Pyrite SSC* §3.3.2, and the same section of
+the Opalite and Opal SSCs). Front ends behind the socket therefore list
+0x00 to 0x02 as fixed, as QEMU does, and HELLO carries no protocol list.
+`pkg/simulator` lists 0x00 plus the protocols the core implements: 0x01
+from stage 1, 0x02 from stage 2a. The lists differ only until step 2a;
+until then the emulator answers IF_SEND and IF_RECV on 0x02 with
+UNSUPPORTED. Should a profile ever use the protocols that *Core Spec*
+Table 25 reserves for TCG (0x03 to 0x06), a protocol list can join HELLO
+in a minor version of the protocol.
 
 The core reports commands it rejects at the interface level as typed
 errors, and each front end maps them to its interface. `pkg/simulator`
@@ -217,7 +226,11 @@ Here the profile starts as a Go type and grows with the stages:
 
 ## Socket protocol
 
-Stage 3 implements the protocol of `nvme-tper.rst`. What stays:
+The protocol of `nvme-tper.rst` arrives in two parts. Step 2.0 implements
+what connects and forwards commands — HELLO with its SNAPSHOT event,
+IF_SEND and IF_RECV — so that go-tcg-storage's command-line tools reach the
+emulator and validate each step of stage 2. Stage 3 adds the rest. What
+stays from the draft:
 
 - A 16-byte little-endian header (type, flags, id, size) and a single
   outstanding request. A reply carries the request's id and the REPLY
@@ -238,8 +251,10 @@ What changes:
   normative description moves into that package's documentation, and later
   into QEMU's interop documentation.
 - QEMU is one front end among three. The stand-in and go-tcg-storage's
-  socket drive speak the same protocol; a front end without media has
-  nothing to enforce (see [open questions](#open-questions)).
+  socket drive speak the same protocol. A front end without media, such as
+  the socket drive, has nothing to enforce: it announces no enforcement
+  features, and the emulator accepts that until profiles carry
+  requirements.
 - Everything inside QEMU is out of scope: the NVMe command handling, the
   range cache and access checks, the migration blocker and qtest.
 
@@ -248,6 +263,50 @@ client at a time, and expects HELLO first. It answers HELLO with a SNAPSHOT
 event and the reply, handles requests strictly in order, and keeps the
 state when the client disconnects; restarting the process is a power
 cycle. It logs every request and reply with type, id, status and duration.
+Step 2.0 builds this server; feature negotiation and the events for
+locking changes follow in stage 3.
+
+### As built in step 2.0
+
+The messages live in go-tcg-storage's `pkg/drive/tpersock`, whose package
+documentation is the normative description of the implemented part. The
+socket drive lives in `pkg/drive`, because `drive.Open` creates it when the
+device path names a UNIX socket. The server is `internal/server` here, run
+by `cmd/tper-emu`.
+
+Settled while building it, where the draft leaves room:
+
+- Every reply has the layout of its request type, whatever its status, so
+  a receiver decodes every reply of a type the same way. A back end that
+  does not implement a request type replies with the status alone.
+- The server answers every request before a successful HELLO with
+  PROTOCOL_ERROR, and RESET and MBR_READ with UNSUPPORTED. HELLO fails
+  with INCOMPATIBLE for another major version or for a front end that
+  cannot take the Global range. The server uses no features and no erase
+  mechanisms, and takes the SSC of its reply from the core.
+- The server maps the core's errors: an unsupported security protocol to
+  UNSUPPORTED, an unsupported ComID to INVALID, and anything else to
+  INTERNAL_ERROR. Data or an allocation length beyond the negotiated
+  maximum transfer is INVALID.
+- A malformed payload is answered with PROTOCOL_ERROR and the connection
+  goes on. A broken frame, such as an oversized message or a reply from
+  the front end, ends the connection. Generations increase across
+  connections, so no two events of one emulator share one.
+- The socket drive announces version 1.0, no features, no erase
+  mechanisms, logical blocks of 512 bytes, a capacity of 0, room for one
+  range and a maximum transfer of 16 MiB, well above the 1 MiB ComPacket
+  buffers of go-tcg-storage. It rejects longer transfers with
+  `drive.ErrNotSupported`, as an NVMe controller rejects a transfer beyond
+  its maximum data transfer size.
+- The socket drive maps UNSUPPORTED and INVALID to `drive.ErrNotSupported`,
+  as QEMU completes them with Invalid Field in Command, and other statuses
+  to a `tpersock.StatusError`. After a protocol violation or a lost
+  connection it fails closed: commands on security protocols 0x01 and
+  0x02 return that error, while security protocol 0x00 is still answered.
+- The protocol carries no identity of the back end, so the socket drive
+  reports a fixed one: protocol "Socket", model "TPer emulator" and an
+  empty serial number. Tools that hash passwords with the serial number,
+  as sedutil does, hash them alike for every emulator.
 
 The QEMU stand-in plays QEMU's part when trying the emulator. It connects,
 sends HELLO with QEMU's feature set, sends a TCG command as IF_SEND and
@@ -290,7 +349,8 @@ serialised, and MSID and PSID generation uses injected randomness.
 | --- | --- | --- | --- |
 | Core | unit tests, fuzzing | Interface layer, method semantics, access control, effects | 1 |
 | In-process | go-tcg-storage's host API through `pkg/simulator`, in both repositories | Real host flows without a VM | 1 |
-| Socket | QEMU stand-in, go-tcg-storage's socket drive, codec fuzzing | Ordering, events, handshake | 3 |
+| Socket | go-tcg-storage's socket drive against the server, its command-line tools against `tper-emu` (`task gate`), codec and server fuzzing | Real tool flows, forwarding | 2.0 |
+| Socket | QEMU stand-in | Ordering, events, handshake | 3 |
 | Guest | QEMU with nvme-cli, sedutil-cli and go-tcg-storage's tools | The full stack | later |
 | Reference | TCG test case specifications, independent test suites | Conformance | later |
 
@@ -298,13 +358,13 @@ serialised, and MSID and PSID generation uses injected randomness.
 
 | Milestone in the drafts | Here |
 | --- | --- |
-| 1 Protocol skeleton | Stage 3; the QEMU parts are out of scope. |
+| 1 Protocol skeleton | Step 2.0; the QEMU parts are out of scope. |
 | 2 Level 0 Discovery | Stage 1. |
 | 3 Sessions and Admin SP | Stage 2a–2d; persistence later. |
 | 4 Locking SP and Global range | Stage 2e for the TCG side, stage 3 for the events. |
 | 5 Shadow MBR | Stage 2g for the TCG side, MBR_READ later. |
 | 6 Resets, erase, fail closed | Stage 2 and 3 for resets; erase and fail closed later. |
-| 7 Test harness | Stage 1 for go-tcg-storage's test helper, stage 3 for the socket drive. |
+| 7 Test harness | Stage 1 for go-tcg-storage's test helper, step 2.0 for the socket drive and the command-line tools. |
 | 8 Opal 2.x | Later. |
 
 ## Decisions
@@ -322,10 +382,19 @@ Settled, from the drafts' list of decisions and items to verify:
   and the DataStore table (§4.3.7.1) mandatory; MBR shadowing is optional
   (§2.9).
 
+Settled for this repository:
+
+- go-tcg-storage's command-line tools reach the emulator through the socket
+  protocol from step 2.0, and front ends without media announce no
+  enforcement features.
+- Front ends behind the socket list security protocols 0x00 to 0x02 as
+  fixed (*Pyrite SSC* §3.3.2), so HELLO carries no protocol list (step
+  2.0).
+
 ### Open questions
 
-- How a front end without media, such as the socket drive, negotiates
-  features with a strict profile (stage 3).
+- How front ends without media fit strict profiles once profiles carry
+  requirements (later).
 - Whether the QEMU stand-in builds its commands with go-tcg-storage's host
   packages, which the dependency rules allow only in tests today, or
   replays raw payloads (stage 3).

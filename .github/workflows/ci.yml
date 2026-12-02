@@ -39,5 +39,8 @@ jobs:
       - name: go test -race
         run: task test-race
 
+      - name: command-line tools against tper-emu
+        run: task gate
+
       - name: coverage
         run: task cover

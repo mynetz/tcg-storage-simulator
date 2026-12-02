@@ -9,7 +9,7 @@ same branch name in both (see [CONTRIBUTING.md](../CONTRIBUTING.md)). The
 | --- | --- | --- |
 | 0 Groundwork | `wip/stage-0-groundwork` | Rules, roadmap and agent instructions describe the rework. |
 | 1 Level 0 Discovery | `wip/stage-1-discovery` | go-tcg-storage discovers the simulator as a Pyrite SSC 2.01 drive. |
-| 2 Pyrite SSC 2.01 | `wip/stage-2-<step>` | go-tcg-storage takes ownership of the simulator, locks, unlocks and reverts it. |
+| 2 Pyrite SSC 2.01 | `wip/stage-2-<step>` | go-tcg-storage takes ownership of the simulator, locks, unlocks and reverts it, through its Go API and its command-line tools. |
 | 3 QEMU plumbing | `wip/stage-3-<step>` | A QEMU stand-in drives the emulator over a socket and sees locking state change before each reply. |
 
 ## Starting point
@@ -114,21 +114,74 @@ go-tcg-storage, second part, after the simulator branch is pushed:
 
 ## Stage 2: Pyrite SSC 2.01
 
-Gate: go-tcg-storage's high-level flows run against the simulator. Each
-step first adds the shared definitions it needs to go-tcg-storage, then the
-TPer behaviour here. Steps may get their own `wip/stage-2-<step>` branches.
+Gate: go-tcg-storage's high-level flows and its command-line tools run
+against the simulator. Each step first adds the shared definitions it needs
+to go-tcg-storage, then the TPer behaviour here. Steps may get their own
+`wip/stage-2-<step>` branches.
+
+Step 2.0 comes first. It makes the simulator reachable from the
+command-line tools, so that every later step is validated with the tools
+as well as with the Go tests; the Gate column names both.
 
 | Step | TPer behaviour | Shared definitions in go-tcg-storage | Gate |
 | --- | --- | --- | --- |
-| 2a ComID management | GET_COMID, VERIFY_COMID_VALID, STACK_RESET, TPER_RESET; ComID states; security protocol 0x02 in the supported list | ComID management payloads (*Core Spec* §3.3.4.3.1, §3.3.4.7) | `core.GetComID`, `core.StackReset` |
-| 2b Control session | ComPacket handling, synchronous IF-RECV, Properties | Exported packet headers (finding 5), hardened token decoder (finding 4), status codes | `core.NewControlSession` |
-| 2c Sessions | StartSession and SyncSession, EndOfSession, CloseSession | Session Manager arguments | `ControlSession.NewSession`, `Session.Close` |
-| 2d Admin SP | Typed tables, C_PIN (MSID, SID), Get, Set, Next, Authenticate, access control | UIDs for tables, rows and columns | Read the MSID, authenticate as SID, take ownership |
-| 2e Locking SP | Activate, life cycle, Locking table (global range), LockingInfo, Level 0 locking bits | — | `locking.Initialize`, lock and unlock the global range |
-| 2f Mandatory feature sets | Revert, RevertSP, PSID revert, Block SID, DataStore, Random | Block SID descriptor | Revert flows, a `tcgsdiag`-style self test |
-| 2g Shadow MBR | MBRControl and MBR tables | — | `LockingSP.SetMBRDone`, MBR reads and writes |
+| 2.0 Simulation target | `cmd/tper-emu` serves the core on a UNIX socket | Socket messages for connecting and forwarding commands; a socket drive; `drive.Open` connects to a UNIX socket | `tcgdiskstat` and `tcgsdiag` show the simulator's Level 0 Discovery |
+| 2a ComID management | GET_COMID, VERIFY_COMID_VALID, STACK_RESET, TPER_RESET; ComID states; security protocol 0x02 in `pkg/simulator`'s supported list | ComID management payloads (*Core Spec* §3.3.4.3.1, §3.3.4.7) | `core.GetComID`, `core.StackReset`; the ComID checks of `tcgsdiag` |
+| 2b Control session | ComPacket handling, synchronous IF-RECV, Properties | Exported packet headers (finding 5), hardened token decoder (finding 4), status codes | `core.NewControlSession`; the control session checks of `tcgsdiag` |
+| 2c Sessions | StartSession and SyncSession, EndOfSession, CloseSession | Session Manager arguments | `ControlSession.NewSession`, `Session.Close`; the session checks of `tcgsdiag` |
+| 2d Admin SP | Typed tables, C_PIN (MSID, SID), Get, Set, Next, Authenticate, access control | UIDs for tables, rows and columns | Read the MSID, authenticate as SID, take ownership; the Admin SP checks of `tcgsdiag` |
+| 2e Locking SP | Activate, life cycle, Locking table (global range), LockingInfo, Level 0 locking bits | — | `locking.Initialize`, lock and unlock the global range; `gosedctl initial-setup`, `sedlockctl list`, `lock-all` and `unlock-all` |
+| 2f Mandatory feature sets | Revert, RevertSP, PSID revert, Block SID, DataStore, Random | Block SID descriptor | Revert flows; `gosedctl reset-sid`, `revert-tper` and `revert-noerase`; a complete `tcgsdiag` run |
+| 2g Shadow MBR | MBRControl and MBR tables | — | `LockingSP.SetMBRDone`, MBR reads and writes; `gosedctl load-pba`, `sedlockctl mbrdone` and `read-mbr` |
 
-Facts already checked against the specifications:
+### Step 2.0: Simulation target
+
+Every call of a command-line tool is a process of its own, but the drive
+must outlive it. The tools therefore reach a running emulator over a UNIX
+socket instead of linking the simulator. This keeps go-tcg-storage's
+binaries free of simulator imports, and it is the transport QEMU uses in
+stage 3, so the tools become a second front end. The
+[design](design.md#socket-protocol) describes the protocol.
+
+go-tcg-storage:
+
+- Message types and codec for the HELLO, IF_SEND and IF_RECV requests and
+  the SNAPSHOT event. Fuzzed.
+- A socket `drive.DriveIntf`. It connects, answers security protocol 0x00
+  itself, and forwards IF-SEND and IF-RECV.
+- `drive.Open` connects to the emulator when the device path names a UNIX
+  socket, so `gosedctl`, `sedlockctl` and `tcgsdiag` need no change.
+  `tcgdiskstat` only scans `/sys/class/block` and gets an option to name a
+  device.
+
+Simulator:
+
+- `cmd/tper-emu` serves the core on a UNIX socket to one client at a
+  time. The drive's state lives in memory while the process runs.
+- CI starts `tper-emu` and runs the tool commands of the current gate
+  against it.
+
+Decided for this step:
+
+- A front end without media, such as the socket drive, announces no
+  enforcement features, and the emulator accepts that until profiles carry
+  requirements.
+- Until the Locking SP exists in step 2e, the SNAPSHOT in the HELLO
+  exchange reports an unlocked Global range. Locking changes reach front
+  ends as events only in stage 3; before that, no front end enforces them.
+- Front ends behind the socket list security protocols 0x00 to 0x02 as
+  fixed, as QEMU does, because every SSC requires exactly these (*Pyrite
+  SSC* §3.3.2). HELLO stays as drafted. Until step 2a, the emulator
+  answers IF_SEND and IF_RECV on 0x02 with UNSUPPORTED. `pkg/simulator`
+  keeps listing 0x00 and the protocols the core implements; from step 2a
+  both lists match.
+
+Open until the step is implemented:
+
+- How to raise socket support in `drive.Open` with the maintainers of
+  go-tcg-storage.
+
+### Facts checked against the specifications
 
 - *Pyrite SSC* v2.01 §2.10 makes the Block SID Authentication and PSID
   feature sets mandatory. The Block SID command is an IF-SEND on security
@@ -143,31 +196,29 @@ Facts already checked against the specifications:
 
 ## Stage 3: QEMU plumbing
 
-Gate: the simulator runs as an external TPer emulator behind a socket, as
-the QEMU design drafts describe (`nvme-tper.rst` and the design notes). A
-QEMU stand-in runs a lock and unlock flow and sees each RANGE_UPDATE event
-before the reply that caused it. go-tcg-storage's tests also pass against
-the external emulator. QEMU itself is not modified.
+Gate: the emulator reports locking changes as the QEMU design drafts
+describe (`nvme-tper.rst` and the design notes). A QEMU stand-in runs a
+lock and unlock flow and sees each RANGE_UPDATE event before the reply
+that caused it. go-tcg-storage's tests also pass against the external
+emulator. QEMU itself is not modified.
 
 go-tcg-storage:
 
-- Message types and codec for the socket protocol: the HELLO, IF_SEND,
-  IF_RECV, RESET and MBR_READ requests and the SNAPSHOT, RANGE_UPDATE,
-  MBR_UPDATE and ERASE events. Fuzzed.
-- A socket `drive.DriveIntf`, so tests and the command-line tools can talk
-  to an external emulator. `internal/testhelper` switches between the
-  in-process simulator and an external emulator, like go-tpm's
-  `-tpm-sim-path`.
+- The rest of the socket protocol: the RESET and MBR_READ requests and the
+  RANGE_UPDATE, MBR_UPDATE and ERASE events. Fuzzed.
+- `internal/testhelper` switches between the in-process simulator and an
+  external emulator, like go-tpm's `-tpm-sim-path`.
 
 Simulator:
 
 - The TPer core reports effects (range changed, MBR changed, erase) and
   handles resets. The reset types are those of *Core Spec* Table 128:
   Power Cycle 0, Hardware 1, HotPlug 2.
-- `cmd/tper-emu`: socket server for one client at a time, with HELLO
-  negotiation, and events strictly before the reply.
+- `cmd/tper-emu` negotiates features in HELLO and sends events strictly
+  before the reply.
 - A QEMU stand-in in `cmd/` that sends HELLO, IF_SEND, IF_RECV and RESET,
-  and prints the locking state from the events and the reply.
+  and prints the locking state from the events and the reply. It can
+  build on go-tcg-storage's socket drive.
 
 ## Later
 
@@ -198,8 +249,9 @@ manageable.
 | Wire definitions and codecs | go-tcg-storage leaf packages | Must not import `pkg/core` or any other host logic. |
 | TPer core | simulator `internal/` | Device behaviour. A candidate for moving into go-tcg-storage later. |
 | `simulator.New` | simulator `pkg/simulator` | The only simulator API go-tcg-storage needs (go-tpm-tools: `simulator.Get`). |
-| `tper-emu`, QEMU stand-in | simulator `cmd/` | The device side of the socket protocol (stage 3). |
-| Socket `drive.DriveIntf` | go-tcg-storage `pkg/drive` or a subpackage | The host side of the socket protocol (go-tpm: `transport/tcp`). |
+| `tper-emu` | simulator `cmd/` | The device side of the socket protocol (step 2.0). |
+| QEMU stand-in | simulator `cmd/` | A front end that plays QEMU's part (stage 3). |
+| Socket `drive.DriveIntf` | go-tcg-storage `pkg/drive`, its messages in `pkg/drive/tpersock` | The host side of the socket protocol, used by the command-line tools from step 2.0 (go-tpm: `transport/tcp`). |
 | Test helper | go-tcg-storage `internal/testhelper` | The only go-tcg-storage package that imports the simulator (go-tpm: `transport/testhelper`). |
 
 Consequences of the module cycle:

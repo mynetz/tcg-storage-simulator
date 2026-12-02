@@ -164,7 +164,7 @@ PDF before writing normative comments.
   descriptor (0x0404) are composed in by the Pyrite agent, using
   go-tcg-storage's descriptor encoders.
 - **`transport-framing`** hands you `(ProtocolID, ComID, payload)` from
-  the `drive.DriveIntf` adapter or, from stage 3, from the socket
+  the `drive.DriveIntf` adapter or, from step 2.0, from the socket
   server.
 
 ## Common pitfalls

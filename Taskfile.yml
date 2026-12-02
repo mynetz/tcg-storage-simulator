@@ -62,6 +62,11 @@ tasks:
     cmds:
       - '{{.GO}} test -race ./...'
 
+  gate:
+    desc: Run go-tcg-storage's command-line tools against tper-emu
+    cmds:
+      - GO={{.GO}} ./scripts/gate.sh
+
   cover:
     desc: Run the tests with coverage and print the total
     cmds:
@@ -88,6 +93,7 @@ tasks:
       - task: vet
       - task: lint
       - task: test-race
+      - task: gate
       - task: cover
       - task: fuzz
 

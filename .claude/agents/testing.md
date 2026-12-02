@@ -22,7 +22,7 @@ in [CONTRIBUTING.md](../../CONTRIBUTING.md#testing).
 - Golden vectors and fuzz targets for the shared wire definitions, in
   go-tcg-storage (fork), next to the code they test.
 - Fuzz targets wherever untrusted bytes cross a boundary in this
-  repository: IF-SEND payloads, and from stage 3 socket messages.
+  repository: IF-SEND payloads, and from step 2.0 socket messages.
 - go-tcg-storage's `internal/testhelper`, which opens the simulator for
   go-tcg-storage's own tests (from the end of stage 1).
 
@@ -39,12 +39,19 @@ Gates per stage (details in the roadmap):
   Pyrite SSC 2.01 drive.
 - Stage 2: `core.GetComID`, `core.StackReset`, `core.NewControlSession`,
   `ControlSession.NewSession`, reading the MSID, authenticating as SID,
-  taking ownership, `locking.Initialize`, lock and unlock, Revert.
-- Stage 3: the same flows against the external `tper-emu`.
+  taking ownership, `locking.Initialize`, lock and unlock, Revert. From
+  step 2.0, go-tcg-storage's command-line tools also run against
+  `tper-emu`, with the tool commands that each step's gate names.
+- Stage 3: go-tcg-storage's Go tests against the external `tper-emu`.
 
 In-process acceptance tests are fast; run them with the normal
-`go test ./...`, without build tags. Only tests against an external
-emulator process (stage 3) may need a flag or a build tag.
+`go test ./...`, without build tags. This includes the socket path:
+`internal/server`'s tests serve the core on a UNIX socket in the test
+process and open it with go-tcg-storage's `core.NewCore`, as the tools
+do. The tools themselves run in `task gate` (`scripts/gate.sh`), which is
+part of `task verify` and CI: it builds them from the go-tcg-storage
+version that `go.mod` selects, starts `tper-emu` and checks their output.
+Extend its checks with each step's gate.
 
 If go-tcg-storage behaves against the spec, write the test against the
 spec, document the deviation, and fix go-tcg-storage in the fork instead
@@ -136,7 +143,7 @@ Each of these gets a fuzz target in the commit that introduces the
 decoder or handler:
 
 - go-tcg-storage: the token decoder, the Level 0 Discovery parser, the
-  packet header decoders, and from stage 3 the socket message decoder.
+  packet header decoders, and from step 2.0 the socket message decoder.
 - Simulator: arbitrary IF-SEND payloads on every security protocol and
   ComID, each followed by an IF-RECV. The TPer must never panic and must
   still answer Level 0 Discovery afterwards.

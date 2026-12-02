@@ -73,6 +73,28 @@ func TestLevel0DiscoveryTruncated(t *testing.T) {
 	}
 }
 
+// TestSSC checks that the SSC the TPer reports is the SSC feature of its
+// Level 0 Discovery response.
+//
+// Ref: Pyrite SSC v2.01 §3.1.1.4, Table 6.
+func TestSSC(t *testing.T) {
+	tp := newTPer(t)
+	resp, err := tp.IFRecv(ProtocolTCG, comIDLevel0Discovery, 2048)
+	if err != nil {
+		t.Fatalf("IFRecv: %v", err)
+	}
+	_, descs, err := feature.ParseLevel0(resp)
+	if err != nil {
+		t.Fatalf("ParseLevel0: %v", err)
+	}
+	for _, d := range descs {
+		if d.Code == tp.SSC() {
+			return
+		}
+	}
+	t.Errorf("Level 0 Discovery has no descriptor for SSC 0x%04x", uint16(tp.SSC()))
+}
+
 // TestLevel0DiscoveryProfile checks that the profile values reach the
 // Pyrite SSC V2.00 and Supported Data Removal Mechanism descriptors.
 //
