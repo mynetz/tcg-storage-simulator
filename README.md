@@ -1,35 +1,42 @@
 # tcg-storage-simulator
 
-A pure-Go simulator for TCG Storage devices (TPers). The simulator emulates the
-drive side of the TCG Storage protocol stack so that host-side libraries and
-applications — in particular
-[open-source-firmware/go-tcg-storage](https://github.com/open-source-firmware/go-tcg-storage)
-— can be developed, tested, and exercised without real hardware.
+A pure-Go simulator of a TCG Storage device (TPer). It emulates the drive
+side of the TCG Storage protocol stack, so that host software, first of all
+[open-source-firmware/go-tcg-storage](https://github.com/open-source-firmware/go-tcg-storage),
+can be developed and tested without real hardware. Later, the same TPer core
+runs as an external emulator behind QEMU's emulated NVMe controller.
+
+> **Status:** rework in progress. `main` holds documentation only. See
+> [docs/roadmap.md](docs/roadmap.md) for the stages, and
+> [CONTRIBUTING.md](CONTRIBUTING.md) for the rules every change follows.
 
 ## Goals
 
-1. **A drop-in TPer simulator** that speaks the TCG Storage wire protocol
-   (ComPackets, Packets, SubPackets, token-stream method calls) over a plain
-   byte stream.
-2. **A Pyrite SSC 2.01 compliant device** as the first target — enough to run
-   ownership-take, activate, lock/unlock, revert, and data-removal flows end to
-   end against `go-tcg-storage`.
-3. **A reusable TPer core** that can be specialised into other SSCs (Opalite
-   1.00, Opal 2.30) by composing additional templates, tables, and features.
-4. **A spec-traceable codebase.** Every non-trivial type, constant, table, and
-   method carries a comment naming the source document and the chapter/section
-   number (see [Spec Reference Conventions](#spec-reference-conventions)).
+1. **A drive for go-tcg-storage's tests.** In-process, the simulator is a
+   `drive.DriveIntf`. Tests open it instead of a device, the way go-tpm's
+   tests open a TPM simulator.
+2. **A TPer emulator for QEMU.** Out of process, the same core answers the
+   Security Send and Security Receive commands that an emulated NVMe
+   controller forwards over a socket, and reports the locking state the
+   controller must enforce.
+3. **One definition of the wire format.** Structures that cross the wire
+   are defined once, in go-tcg-storage, and used by host and simulator
+   alike.
+4. **Pyrite SSC 2.01 first.** Opalite and Opal 2.x follow by adding tables,
+   methods and feature descriptors to the same core.
+5. **A spec-traceable codebase.** Every non-trivial type, constant, table
+   and method names its source document and section (see
+   [Spec reference conventions](#spec-reference-conventions)).
 
 ## Non-goals
 
-- Real I/O against a storage device (ATA TRUSTED_SEND/RECEIVE, NVMe Security
-  Send/Receive). The simulator sits below the interface layer; host code pushes
-  IF-SEND payloads in and reads IF-RECV payloads out.
-- Cryptographic protection of user data at rest. Media Encryption Keys are
-  modelled as opaque values — Pyrite SSC does not require actual data
-  encryption (see *Pyrite SSC 2.01* §2.1).
-- Performance engineering. Correctness, observability, and spec traceability
+- Cryptographic protection of user data. Pyrite SSC does not require media
+  encryption (see *Pyrite SSC 2.01* §2.1); locking is enforced by access
+  control.
+- Performance engineering. Correctness, observability and spec traceability
   come first.
+- Changes to QEMU, for now. A stand-in program plays QEMU's part of the
+  socket protocol.
 
 ---
 
@@ -53,19 +60,43 @@ this repository.
 
 ---
 
-## Architecture overview
+## Architecture
 
-The simulator is organised as concentric layers that match the TPer side of
-*Core Spec* §3.3.4 *Protocol Layers*:
+The simulator depends on go-tcg-storage, never the other way round at the
+package level. go-tcg-storage owns the wire definitions and the
+`drive.DriveIntf` seam; the simulator owns the device behaviour.
+
+```
+           go-tcg-storage                        tcg-storage-simulator
+ ┌──────────────────────────────────┐
+ │ cmd/: gosedctl, tcgsdiag, …      │
+ │ pkg/locking, pkg/core/table      │  host logic
+ │ pkg/core: sessions, Discovery0   │
+ ├──────────────────────────────────┤     ┌────────────────────────────┐
+ │ pkg/drive: DriveIntf             │◄────┤ pkg/simulator              │
+ │                                  │     │   in-process drive         │
+ ├──────────────────────────────────┤     ├────────────────────────────┤
+ │ wire definitions and codecs:     │◄────┤ internal/: TPer core       │
+ │ stream, feature, uid, packets, … │     │                            │
+ └──────────────────────────────────┘     ├────────────────────────────┤
+          QEMU or stand-in ─── socket ───►│ cmd/tper-emu (stage 3)     │
+                                          └────────────────────────────┘
+```
+
+The arrows from the simulator point at the go-tcg-storage packages it
+uses. go-tcg-storage's tests open the simulator through the same
+`drive.DriveIntf` seam as a real drive; the
+[module boundary](docs/roadmap.md#module-boundary) section of the roadmap
+lists where each piece of glue lives.
+
+### TPer core
+
+The core is organised in layers that match the TPer side of *Core Spec*
+§3.3.4 *Protocol Layers*:
 
 ```
     ┌──────────────────────────────────────────────────────────────┐
-    │ Host application  (go-tcg-storage, test harness, fuzzer …)   │
-    └──────────────────────────────────────────────────────────────┘
-                              │  IF-SEND / IF-RECV payloads
-                              ▼       (raw byte stream)
-    ┌──────────────────────────────────────────────────────────────┐
-    │ Transport:  io.Reader / io.Writer                            │  ← public API
+    │ Transports: drive.DriveIntf (in-process), socket (stage 3)   │
     ├──────────────────────────────────────────────────────────────┤
     │ Interface layer:  IF-SEND / IF-RECV dispatch by ProtocolID,  │
     │   ComID validation, STACK_RESET, GET_COMID, L0 Discovery     │  Core Spec §3.3.2, §3.3.3, §3.3.6
@@ -84,116 +115,46 @@ The simulator is organised as concentric layers that match the TPer side of
     └──────────────────────────────────────────────────────────────┘
 ```
 
-### Public interface
-
-The simulator exposes a plain byte-stream transport, mirroring the IF-SEND /
-IF-RECV split that a host would see on a real interface:
-
-```go
-// A Simulator is an emulated TPer. It is safe for use from a single
-// goroutine; internal state is guarded by a mutex.
-type Simulator interface {
-    io.Writer   // host → TPer  (one IF-SEND per Write, ProtocolID+ComID prefix)
-    io.Reader   // TPer → host  (one IF-RECV per Read, fills the host buffer)
-    io.Closer
-}
-```
-
-A thin adapter implementing `drive.DriveIntf` from `go-tcg-storage` is provided
-on top for applications that want the higher-level interface.
-
-### Concurrency model
-
-Single mutex around all state (framing buffers, session table, table store).
+All state sits behind one mutex, and the core starts no goroutines.
 Requests are serialised; responses are buffered and returned on the next
-IF-RECV. No goroutines, no channels — the state machine is trivially
-deterministic, which keeps tests cheap.
+IF-RECV. The core uses only the Go standard library and go-tcg-storage's
+wire packages, so it stays deterministic and could later move into
+go-tcg-storage or onto drive firmware.
 
 ---
 
-## SSC roadmap
+## Stages
 
-The simulator targets three SSCs in order. Each SSC is a thin layer of feature
-descriptors, preconfigured tables, and method behaviour on top of the Core
-Spec TPer.
+| Stage | Outcome |
+| --- | --- |
+| 0 Groundwork | Rules, roadmap and agent instructions for the rework. |
+| 1 Level 0 Discovery | go-tcg-storage discovers the simulator as a Pyrite SSC 2.01 drive. |
+| 2 Pyrite SSC 2.01 | Ownership, Activate, lock and unlock, Revert and the mandatory feature sets. |
+| 3 QEMU plumbing | The core runs behind a socket, and a QEMU stand-in drives it. |
 
-### Phase 1 — Pyrite SSC 2.01 (primary target)
-
-Minimum features to exit this phase:
-
-- **L0 Discovery features** (*Pyrite SSC* §3.1.1): TPer Feature (0x0001),
-  Locking Feature (0x0002), Pyrite SSC V2.00 Feature (0x0303), Supported Data
-  Removal Mechanism (0x0404).
-- **SPs** (*Pyrite SSC* §4.2, §4.3): Admin SP and Locking SP with their
-  preconfigured Base, Admin, Crypto, and Locking template tables.
-- **Session Manager methods** (*Pyrite SSC* §4.1.1): `Properties`,
-  `StartSession`, `SyncSession`, `CloseSession`.
-- **Pyrite-specific SP methods** (*Pyrite SSC* §5.1): `Activate`, `Revert`,
-  `RevertSP`.
-- **Base Table methods** used in Pyrite flows (*Core Spec* §5.3.3): `Get`,
-  `Set`, `Next`, `GetACL`, `Authenticate`, `GenKey`, `Random`.
-- **Locking Template**: global locking range behaviour only
-  (*Pyrite SSC* §4.3.5). No multi-range support.
-- **BlockSID** command (feature set spec, single command over ComID 0x0005).
-- **STACK_RESET** and **TPER_RESET** (*Pyrite SSC* §3.2.2, §3.2.3).
-
-### Phase 2 — Opalite SSC 1.00
-
-Extends Phase 1 with the Opalite feature descriptor and any preconfiguration
-deltas (TBD — see *Opalite SSC* §3, §4).
-
-### Phase 3 — Opal SSC 2.30
-
-Adds MBR Shadowing, multi-range Locking, DataStore table, additional authorities
-and C_PIN rows, Geometry Reporting feature, and the Opal-specific L0 features
-(*Opal 2.30 SSC* §3, §4).
+The [roadmap](docs/roadmap.md) holds the details: acceptance gates, the
+go-tcg-storage changes each stage needs, and what happens to the earlier
+implementation on `wip/phase-1-pyrite-ssc`.
 
 ---
 
 ## Planned project layout
 
-All Go code lives under `cmd/` (entry-point binaries) and `pkg/` (library
-packages). The packages under `pkg/` are intentionally public: the simulator
-itself is a thin composition of smaller, individually reusable pieces
-(framing, stream codec, session layer, table store, …) so that downstream
-projects can build their own TPer simulators, fuzzers, or tooling on top.
-
 ```
 tcg-storage-simulator/
-├── README.md
-├── CLAUDE.md
-├── LICENSE
-├── go.mod                         (module github.com/mynetz/tcg-storage-simulator)
-├── .claude/
-│   └── agents/                    ← specialised agent instructions
-├── cmd/
-│   └── tcg-sim/                   ← optional stand-alone binary over a Unix socket
-└── pkg/
-    ├── simulator/                 ← public entry point: New(), io.Reader/Writer
-    ├── simdrive/                  ← adapter implementing go-tcg-storage drive.DriveIntf
-    ├── transport/                 ← IF-SEND/IF-RECV framing, ProtocolID demux
-    ├── comid/                     ← ComID allocation, STACK_RESET, GET_COMID
-    ├── discovery/                 ← Level 0 Discovery response builder
-    ├── compacket/                 ← ComPacket / Packet / SubPacket codec
-    ├── stream/                    ← token-stream encoder/decoder (atoms, control)
-    ├── session/                   ← ControlSession, Session, TSN/HSN
-    ├── method/                    ← method dispatch, argument marshalling
-    ├── uid/                       ← UID catalogue (Core Spec §6.3)
-    ├── tpertable/                 ← in-memory table store, SPs, ACEs, life cycle
-    ├── templates/
-    │   ├── base/                  ← Core Spec §5.3
-    │   ├── admin/                 ← Core Spec §5.4
-    │   ├── clock/                 ← Core Spec §5.5  (Opal+; stubbed for Pyrite)
-    │   ├── crypto/                ← Core Spec §5.6
-    │   ├── locking/               ← Core Spec §5.7
-    │   └── log/                   ← Core Spec §5.8  (Opal+; stubbed for Pyrite)
-    └── ssc/
-        ├── pyrite/                ← Pyrite SSC 2.01 preconfiguration + methods
-        ├── opalite/               ← Phase 2
-        └── opal230/               ← Phase 3
+├── README.md, CONTRIBUTING.md, CLAUDE.md, LICENSE
+├── docs/roadmap.md         stages, gates, module boundary
+├── .claude/agents/         subagent instructions per layer
+├── go.mod                  stage 1: module github.com/mynetz/tcg-storage-simulator
+├── pkg/simulator/          stage 1: public entry point, New() → drive.DriveIntf
+├── internal/               stage 1 onwards: the TPer core
+└── cmd/                    stage 3: tper-emu and the QEMU stand-in
 ```
 
-No file in this tree exists yet; the layout is a plan, not a claim.
+Only the entry point is public. The reusable building blocks (codecs,
+descriptors, UIDs) live in go-tcg-storage, and an internal core can change
+freely, or move into go-tcg-storage later. The Go parts of this tree do not
+exist yet; the layout is a plan, not a claim.
 
 ---
 
