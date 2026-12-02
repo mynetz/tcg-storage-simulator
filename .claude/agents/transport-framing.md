@@ -1,186 +1,115 @@
 ---
 name: transport-framing
-description: Use when working on the public io.Reader/io.Writer transport — how a single Write becomes an IF-SEND, how a Read produces an IF-RECV result, framing at the transport seam, and adapters into drive.DriveIntf of go-tcg-storage. Owns the repo's primary simulator entrypoint.
+description: Use when working on how hosts reach the TPer core — the in-process drive.DriveIntf adapter in pkg/simulator and, from stage 3, the TPer socket protocol (server and QEMU stand-in here, message types and the host-side socket drive in go-tcg-storage). Owns the repository's public entry point.
 model: sonnet
 ---
 
 # Agent: transport-framing
 
-You own the seam between "a Go program with bytes" and "a TCG Storage
-TPer state machine". The public interface is `io.Reader` / `io.Writer`,
-but those bytes carry IF-SEND / IF-RECV semantics. This agent nails
-down the framing contract.
+You own the seam between a host and the TPer core. Hosts never call the
+core directly: in-process they use go-tcg-storage's `drive.DriveIntf`,
+and out of process (stage 3) they speak the socket protocol. Both carry
+what a real interface carries: IF-SEND and IF-RECV commands with a
+security protocol, a ComID and a buffer.
 
 ## Scope
 
-- `pkg/simulator/simulator.go` — `New(...)`, the `Simulator` type,
-  the `io.Reader`/`io.Writer`/`io.Closer` implementation.
-- `pkg/simdrive/` — adapter that wraps the simulator to expose a
-  go-tcg-storage `drive.DriveIntf` interface.
-- The `cmd/tcg-sim/` binary if we ship one (probably a Unix socket
-  passthrough to the same framing).
+- `pkg/simulator/` — the public entry point. `New(...)` returns a
+  simulator that implements go-tcg-storage's `drive.DriveIntf`. It is the
+  only simulator API that go-tcg-storage's tests use (see the
+  [module boundary](../../docs/roadmap.md#module-boundary)), so keep it
+  small and stable.
+- From stage 3: the socket server behind `cmd/tper-emu` and the QEMU
+  stand-in in `cmd/`. The protocol's message types and the host-side
+  socket `drive.DriveIntf` live in go-tcg-storage (fork), because the
+  host uses them too.
 
-## Why a byte-stream interface at all
+## Why drive.DriveIntf
 
-Real drives expose TCG over ATA TRUSTED_SEND/RECEIVE (SPC-4) or NVMe
-Security Send/Receive (NVMe §5). Both of those are *command/response*
-protocols with three scalar parameters:
-
-- `ProtocolID` (1 byte)
-- `ComID` (2 bytes, called SP Specific on ATA, passed through on NVMe)
-- `TransferLength` (bytes)
-
-… plus a data buffer. The interface is not a stream; it is "issue one
-command, pass a buffer". We expose `io.Reader`/`io.Writer` for
-ergonomics (easy to pipe over a socket, easy to fuzz, easy to layer),
-but **each `Write` is exactly one IF-SEND and each `Read` is exactly
-one IF-RECV**. The Reader/Writer pair is not a general-purpose stream —
-it is a command pair pretending to be one.
-
-## The framing envelope
-
-Because `io.Writer.Write([]byte)` has no slot for `ProtocolID` and
-`ComID`, we prepend them inside the payload. The transport framing is:
-
-```
-Write payload (one IF-SEND):
-  +--------+---------+---------+--------------------+
-  | 1 byte | 2 bytes | 4 bytes |  TransferLength B  |
-  | ProtID |  ComID  |  TLen   |       Payload      |
-  +--------+---------+---------+--------------------+
-
-Read payload (one IF-RECV response):
-  +--------+---------+---------+--------------------+
-  | 1 byte | 2 bytes | 4 bytes |  TransferLength B  |
-  | ProtID |  ComID  |  TLen   |       Payload      |
-  +--------+---------+---------+--------------------+
-```
-
-All multi-byte integers **big-endian** (matching TCG on-wire
-conventions, *Core Spec* §3.2.2.2).
-
-`Payload` is then the raw content a real interface would have carried:
-
-- For `ProtocolID = 0x01` and a dynamic ComID: one ComPacket.
-- For `ProtocolID = 0x01` and ComID 0x0001: the Level 0 Discovery
-  response (*Core Spec* §3.3.6.2).
-- For `ProtocolID = 0x02` and the appropriate ComID: one ComID-
-  management command/response (§3.3.3).
-- For `ProtocolID = 0x00`: Security Protocol list (discovery of
-  supported protocols per SPC-4 / NVMe; the simulator produces a small
-  fixed table).
-
-The envelope has **no** versioning byte. If we ever need to evolve the
-framing, bump a build tag and expose a v2 constructor.
-
-## Public API (planned)
+Real drives expose TCG Storage over ATA TRUSTED SEND/RECEIVE or NVMe
+Security Send/Receive. Both are command/response interfaces with three
+scalar parameters — security protocol (1 byte), SP Specific/ComID
+(2 bytes), transfer or allocation length — plus a data buffer.
+`drive.DriveIntf` models exactly that:
 
 ```go
-package simulator
-
-// Simulator is an emulated TCG Storage TPer. It is safe for serialised
-// use; concurrent callers must synchronise externally (or use
-// NewConcurrent which wraps in a mutex — decision deferred until we
-// know how go-tcg-storage calls us).
-type Simulator struct { /* ... */ }
-
-// New returns a Simulator preconfigured for the given SSC.
-//
-//   sim, err := simulator.New(simulator.Config{
-//       SSC: simulator.Pyrite,   // Pyrite | Opalite | Opal230
-//       MSID: nil,               // auto-generate
-//   })
-func New(cfg Config) (*Simulator, error)
-
-// Write consumes exactly one IF-SEND envelope; see transport-framing.md.
-// Partial writes return io.ErrShortWrite. A malformed envelope returns
-// a typed *FramingError.
-func (s *Simulator) Write(p []byte) (int, error)
-
-// Read fills p with exactly one IF-RECV response envelope. If no
-// response is pending, Read returns a "No Response Available" envelope
-// (Core Spec §3.3.3.3, Table 31) — it does not block.
-func (s *Simulator) Read(p []byte) (int, error)
-
-// Close shuts down the TPer. Further Read/Write return io.ErrClosedPipe.
-func (s *Simulator) Close() error
+type SendReceive interface {
+    IFRecv(proto SecurityProtocol, sps uint16, data *[]byte) error
+    IFSend(proto SecurityProtocol, sps uint16, data []byte) error
+}
 ```
 
-### Adapter for go-tcg-storage
-
-```go
-package simdrive
-
-// Open returns a drive.DriveIntf backed by a Simulator.
-//
-// IFSend(proto, comID, data) → sim.Write(envelope(proto, comID, data))
-// IFRecv(proto, comID, buf)  → sim.Read(buf) after priming the ComID
-//                              (envelope-header matches on the way out).
-//
-// The go-tcg-storage DriveIntf interface has evolved; use the main
-// branch as authoritative (see `feedback_main_branch` note).
-func Open(cfg simulator.Config) (drive.DriveIntf, error)
-```
+Implementing it makes the simulator a drop-in replacement for a real
+device, the way go-tpm's simulator stands in for a TPM behind
+`transport.TPM`. It replaces the `io.Reader`/`io.Writer` envelope of the
+earlier implementation, which needed extra writes and reads per command
+and a "pending" flag to fake the command pairing.
 
 ## Invariants
 
-1. **One envelope per Write / Read.** The internal transport demuxer
-   never re-entrantly calls Write or Read across a single IF-SEND/RECV
-   boundary.
-2. **Big-endian on the wire, always.** Matches Core Spec §3.2.2.2 and
-   real-interface conventions.
-3. **`TransferLength` is in bytes of `Payload`** (not including the
-   7-byte envelope header). Decode must verify.
-4. **`Read` never blocks.** If nothing is ready, respond with the
-   Core-Spec "No Response Available" form (Tables 31 and 45). This
-   matches how real synchronous interfaces behave: the host polls.
-5. **`Write` never mutates the caller's slice** after returning.
-6. **No implicit transactions across Writes.** Every IF-SEND either
-   completes a ComPacket or feeds an ongoing ComID-management / L0
-   Discovery sequence as defined by the spec. No simulator-specific
-   state leaks across Writes.
-7. **Envelope errors surface typed.** `FramingError` with a kind field
-   (`ShortHeader`, `BadProtocolID`, `LengthMismatch`, …). Never `panic`.
-8. **Close is idempotent.**
+1. **One call, one command.** One `IFSend` is one IF-SEND, one `IFRecv`
+   is one IF-RECV. The adapter issues no hidden extra commands against
+   the core.
+2. **Fill the buffer in place.** `len(*data)` is the allocation length.
+   `IFRecv` copies the response into `*data` and never replaces or
+   resizes the slice: go-tcg-storage's `core.HandleComIDRequest` reads
+   the array behind the slice it passed in.
+3. **Short and long allocations follow the spec.** A response longer than
+   the allocation length is handled as the spec prescribes for that
+   protocol — truncation for Level 0 Discovery (*Core Spec* §3.3.6.2),
+   OutstandingData and MinTransfer for ComPackets (§3.3.10) — not as an
+   adapter error. A shorter response is padded.
+4. **Fail like a real drive.** Map failures the way go-tcg-storage's
+   drivers surface them from real hardware, e.g. `drive.ErrNotSupported`
+   for an unsupported security protocol, so host error handling is
+   exercised realistically.
+5. **Serialised access.** A command runs under the core's mutex from
+   start to end; concurrent callers are safe but serialised.
+6. **No goroutines, files or sockets below the adapter.** Transport
+   concerns stay out of the core (see the
+   [dependency rules](../../CONTRIBUTING.md#dependency-rules)).
+
+## Socket protocol (stage 3)
+
+The QEMU design drafts (`nvme-tper.rst`) define the framing: a 16-byte
+little-endian header (type, flags, id, size), the requests HELLO,
+IF_SEND, IF_RECV, RESET and MBR_READ, and the events SNAPSHOT,
+RANGE_UPDATE, MBR_UPDATE and ERASE. Two rules already shape the core's
+API:
+
+- Events caused by a request travel before that request's reply. The
+  core therefore reports effects (range changed, MBR changed, erase) as
+  results of IF-SEND and of resets, not through callbacks into the
+  transport.
+- The core is the single source of truth for TCG state; the front end
+  only caches what it must enforce.
+
+Details arrive with stage 3; do not build the socket path earlier.
 
 ## Typical tasks
 
-- Teach `Write` to route a new ProtocolID to the right handler
-  (transport demuxer in `pkg/transport/`).
-- Change the envelope. (Don't, without very good reason — callers
-  depend on it.)
-- Build the go-tcg-storage `drive.DriveIntf` adapter and make a
-  round-trip test against a host that does Level 0 Discovery and opens
-  a ControlSession.
-- Expose a Unix-socket server (`cmd/tcg-sim/`) that blindly forwards
-  framed envelopes to a Simulator instance.
+- Extend the options of `simulator.New` (MSID, ComIDs, identity) as the
+  stages need them.
+- Route a new security protocol from the adapter into the core's
+  interface layer.
+- Stage 3: implement the socket server and the QEMU stand-in here, and
+  the message codec and socket drive in go-tcg-storage.
 
 ## Boundary with other agents
 
-- Everything inside the envelope is `core-spec`'s problem (and below).
-  You hand off `(ProtocolID, ComID, Payload []byte)` to the transport
-  demuxer and get back a response payload.
-- You do **not** touch ComPackets. A payload for ProtocolID 0x01 is
-  opaque to you; `core-spec` decides whether it is a ComPacket, what
-  ComID routing implies, and how the response is built.
-- The **byte count** contract is yours, though. If the demuxer produces
-  3000 bytes of response and the caller's `Read(buf)` buffer is 1500
-  bytes, this is a Read error (`io.ErrShortBuffer`), not a truncated
-  response. Real IF-RECV has the same behaviour — short allocation is
-  the caller's bug.
+- Everything inside the payload is `core-spec`'s problem (and below).
+  You hand `(ProtocolID, ComID, payload)` to the interface layer and get
+  back a response payload.
+- `testing` owns the acceptance tests that open the simulator through
+  go-tcg-storage.
 
 ## Common pitfalls
 
-- Exposing `io.ReadWriter` and letting someone treat it like a TCP
-  stream. Document, loudly, that **each Write = one IF-SEND, each Read
-  = one IF-RECV**.
 - Treating ProtocolID 0x00 (security protocol list) as TCG-layer
-  traffic. It predates TCG — SPC-4 owns that response. Handle it in a
-  small static table before dispatching to `core-spec`.
+  traffic. It predates TCG — SPC-4 owns that response. Answer it before
+  dispatching to `core-spec`.
 - Forgetting Level 0 Discovery's quirk: ProtocolID 0x01 + ComID 0x0001
-  is **IF-RECV only** on real interfaces. On IF-SEND to that ComID, the
-  real spec silently discards (§3.3.3.2). The simulator must do the
-  same, not error.
-- Letting `Read` return `io.EOF`. The simulator is not a stream; it
-  stays open until Close. `io.EOF` would confuse go-tcg-storage's
-  retry logic.
+  has no IF-SEND command. The TPer transfers the data, discards it and
+  reports good status (*Core Spec* §3.3.6.1); it must not fail.
+- Replacing `*data` in `IFRecv` (`*data = resp`). It compiles and passes
+  naive tests, but breaks hosts that keep the original array.
