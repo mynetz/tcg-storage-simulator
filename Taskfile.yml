@@ -1,0 +1,97 @@
+version: '3'
+
+vars:
+  GO: go
+  # Budget of each fuzz target in the fuzz task, as go test's -fuzztime:
+  # override with `task fuzz FUZZTIME=50000000x`. The default is an
+  # iteration count rather than a duration: Go 1.26 sometimes fails a fuzz
+  # target with "context deadline exceeded" when a -fuzztime duration
+  # expires (golang/go#75804), and a count sets no deadline.
+  FUZZTIME: 1000000x
+
+tasks:
+  default:
+    desc: List the tasks
+    cmds:
+      - task --list
+    silent: true
+
+  tidy:
+    desc: Tidy go.mod and go.sum
+    cmds:
+      - '{{.GO}} mod tidy'
+
+  tidy-check:
+    desc: Fail if go.mod or go.sum are not tidy
+    cmds:
+      - '{{.GO}} mod tidy -diff'
+
+  fmt:
+    desc: Format all Go files
+    cmds:
+      - gofmt -s -w .
+
+  fmt-check:
+    desc: Fail if a Go file is not formatted
+    cmds:
+      - |
+        files=$(gofmt -s -l .)
+        if [ -n "$files" ]; then
+          echo "gofmt -s would change:"
+          echo "$files"
+          exit 1
+        fi
+
+  vet:
+    desc: Run go vet
+    cmds:
+      - '{{.GO}} vet ./...'
+
+  lint:
+    desc: Run golangci-lint
+    cmds:
+      - golangci-lint run
+
+  test:
+    desc: Run the tests
+    cmds:
+      - '{{.GO}} test ./...'
+
+  test-race:
+    desc: Run the tests with the race detector
+    cmds:
+      - '{{.GO}} test -race ./...'
+
+  cover:
+    desc: Run the tests with coverage and print the total
+    cmds:
+      - '{{.GO}} test -covermode=atomic -coverprofile=coverage.out ./...'
+      - '{{.GO}} tool cover -func=coverage.out | tail -1'
+
+  fuzz:
+    desc: Run every fuzz target for FUZZTIME
+    cmds:
+      - |
+        set -e
+        for pkg in $({{.GO}} list ./...); do
+          for target in $({{.GO}} test -list='^Fuzz' "$pkg" | grep '^Fuzz' || true); do
+            echo ">> fuzzing $pkg $target"
+            {{.GO}} test -run='^$' -fuzz="^${target}\$" -fuzztime={{.FUZZTIME}} "$pkg"
+          done
+        done
+
+  verify:
+    desc: Run every check a commit must pass
+    cmds:
+      - task: tidy-check
+      - task: fmt-check
+      - task: vet
+      - task: lint
+      - task: test-race
+      - task: cover
+      - task: fuzz
+
+  clean:
+    desc: Remove generated files
+    cmds:
+      - rm -f coverage.out
