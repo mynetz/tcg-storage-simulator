@@ -126,7 +126,7 @@ as well as with the Go tests; the Gate column names both.
 | Step | TPer behaviour | Shared definitions in go-tcg-storage | Gate |
 | --- | --- | --- | --- |
 | 2.0 Simulation target | `cmd/tper-emu` serves the core on a UNIX socket | Socket messages for connecting and forwarding commands; a socket drive; `drive.Open` connects to a UNIX socket | `tcgdiskstat` and `tcgsdiag` show the simulator's Level 0 Discovery |
-| 2a ComID management | GET_COMID, VERIFY_COMID_VALID, STACK_RESET, TPER_RESET; ComID states; security protocol 0x02 in the supported list | ComID management payloads (*Core Spec* §3.3.4.3.1, §3.3.4.7) | `core.GetComID`, `core.StackReset`; the ComID checks of `tcgsdiag` |
+| 2a ComID management | GET_COMID, VERIFY_COMID_VALID, STACK_RESET, TPER_RESET; ComID states; security protocol 0x02 in `pkg/simulator`'s supported list | ComID management payloads (*Core Spec* §3.3.4.3.1, §3.3.4.7) | `core.GetComID`, `core.StackReset`; the ComID checks of `tcgsdiag` |
 | 2b Control session | ComPacket handling, synchronous IF-RECV, Properties | Exported packet headers (finding 5), hardened token decoder (finding 4), status codes | `core.NewControlSession`; the control session checks of `tcgsdiag` |
 | 2c Sessions | StartSession and SyncSession, EndOfSession, CloseSession | Session Manager arguments | `ControlSession.NewSession`, `Session.Close`; the session checks of `tcgsdiag` |
 | 2d Admin SP | Typed tables, C_PIN (MSID, SID), Get, Set, Next, Authenticate, access control | UIDs for tables, rows and columns | Read the MSID, authenticate as SID, take ownership; the Admin SP checks of `tcgsdiag` |
@@ -169,12 +169,15 @@ Decided for this step:
 - Until the Locking SP exists in step 2e, the SNAPSHOT in the HELLO
   exchange reports an unlocked Global range. Locking changes reach front
   ends as events only in stage 3; before that, no front end enforces them.
+- Front ends behind the socket list security protocols 0x00 to 0x02 as
+  fixed, as QEMU does, because every SSC requires exactly these (*Pyrite
+  SSC* §3.3.2). HELLO stays as drafted. Until step 2a, the emulator
+  answers IF_SEND and IF_RECV on 0x02 with UNSUPPORTED. `pkg/simulator`
+  keeps listing 0x00 and the protocols the core implements; from step 2a
+  both lists match.
 
 Open until the step is implemented:
 
-- Whether front ends list security protocols 0x00 to 0x02 as fixed, as
-  QEMU does, or the emulator reports its protocols in HELLO, which would
-  extend the draft protocol.
 - How to raise socket support in `drive.Open` with the maintainers of
   go-tcg-storage.
 

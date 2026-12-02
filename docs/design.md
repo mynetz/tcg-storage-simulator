@@ -88,8 +88,17 @@ SECURITY PROTOCOL IN command of SPC-4 and the NVMe Security Receive command
 define it (*SIIS* §4.6.1, §6.6.2), and there is no IF-SEND for it (*SIIS*
 §4.3.1, Table 12 and §6.3.1, Table 23). In the drafts QEMU answers it, so
 every front end does.
-The supported security protocol list holds 0x00 plus the protocols the core
-implements: 0x01 from stage 1, 0x02 from stage 2a.
+
+Every SSC requires IF-RECV on security protocols 0x00, 0x01 and 0x02, and
+IF-SEND on 0x01 and 0x02 (*Pyrite SSC* §3.3.2, and the same section of
+the Opalite and Opal SSCs). Front ends behind the socket therefore list
+0x00 to 0x02 as fixed, as QEMU does, and HELLO carries no protocol list.
+`pkg/simulator` lists 0x00 plus the protocols the core implements: 0x01
+from stage 1, 0x02 from stage 2a. The lists differ only until step 2a;
+until then the emulator answers IF_SEND and IF_RECV on 0x02 with
+UNSUPPORTED. Should a profile ever use the protocols that *Core Spec*
+Table 25 reserves for TCG (0x03 to 0x06), a protocol list can join HELLO
+in a minor version of the protocol.
 
 The core reports commands it rejects at the interface level as typed
 errors, and each front end maps them to its interface. `pkg/simulator`
@@ -336,12 +345,12 @@ Settled for this repository:
 - go-tcg-storage's command-line tools reach the emulator through the socket
   protocol from step 2.0, and front ends without media announce no
   enforcement features.
+- Front ends behind the socket list security protocols 0x00 to 0x02 as
+  fixed (*Pyrite SSC* §3.3.2), so HELLO carries no protocol list (step
+  2.0).
 
 ### Open questions
 
-- Whether front ends list security protocols 0x00 to 0x02 as fixed, as
-  QEMU does, or the emulator reports its protocols in HELLO, which would
-  extend the draft protocol (step 2.0).
 - How front ends without media fit strict profiles once profiles carry
   requirements (later).
 - Whether the QEMU stand-in builds its commands with go-tcg-storage's host
