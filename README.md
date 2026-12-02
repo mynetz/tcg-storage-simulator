@@ -6,8 +6,9 @@ side of the TCG Storage protocol stack, so that host software, first of all
 can be developed and tested without real hardware. Later, the same TPer core
 runs as an external emulator behind QEMU's emulated NVMe controller.
 
-> **Status:** rework in progress. Stage 1 is done: go-tcg-storage discovers
-> the simulator as a Pyrite SSC 2.01 drive. See
+> **Status:** rework in progress. Stage 1 and step 2.0 are done:
+> go-tcg-storage discovers the simulator as a Pyrite SSC 2.01 drive, in
+> its tests and, through `tper-emu`, with its command-line tools. See
 > [docs/roadmap.md](docs/roadmap.md) for the stages, and
 > [CONTRIBUTING.md](CONTRIBUTING.md) for the rules every change follows.
 
@@ -80,7 +81,7 @@ package level. go-tcg-storage owns the wire definitions and the
  │ wire definitions and codecs:     │◄────┤ internal/: TPer core       │
  │ stream, feature, uid, packets, … │     │                            │
  └──────────────────────────────────┘     ├────────────────────────────┤
- CLI tools, QEMU, stand-in ─── socket ───►│ cmd/tper-emu (stage 2)     │
+ CLI tools, QEMU, stand-in ─── socket ───►│ cmd/tper-emu (step 2.0)    │
                                           └────────────────────────────┘
 ```
 
@@ -97,7 +98,7 @@ The core is organised in layers that match the TPer side of *Core Spec*
 
 ```
     ┌──────────────────────────────────────────────────────────────┐
-    │ Transports: drive.DriveIntf (in-process), socket (stage 2)   │
+    │ Transports: drive.DriveIntf (in-process), socket (step 2.0)  │
     ├──────────────────────────────────────────────────────────────┤
     │ Interface layer:  IF-SEND / IF-RECV dispatch by ProtocolID,  │
     │   ComID validation, STACK_RESET, GET_COMID, L0 Discovery     │  Core Spec §3.3.2, §3.3.3, §3.3.6
@@ -139,7 +140,7 @@ implementation on `wip/phase-1-pyrite-ssc`.
 
 ---
 
-## Planned project layout
+## Project layout
 
 ```
 tcg-storage-simulator/
@@ -147,16 +148,33 @@ tcg-storage-simulator/
 ├── docs/design.md          components, core API, front ends, socket protocol
 ├── docs/roadmap.md         stages, gates, module boundary
 ├── .claude/agents/         subagent instructions per layer
-├── go.mod                  stage 1: module github.com/mynetz/tcg-storage-simulator
-├── pkg/simulator/          stage 1: public entry point, New() → drive.DriveIntf
-├── internal/               stage 1 onwards: the TPer core
-└── cmd/                    stage 2: tper-emu; stage 3: the QEMU stand-in
+├── go.mod                  module github.com/mynetz/tcg-storage-simulator
+├── pkg/simulator/          public entry point, New() → drive.DriveIntf
+├── internal/tper/          the TPer core
+├── internal/server/        the core behind the TPer socket protocol
+├── cmd/tper-emu/           the emulator on a UNIX socket
+└── scripts/gate.sh         go-tcg-storage's tools against tper-emu
 ```
 
 Only the entry point is public. The reusable building blocks (codecs,
-descriptors, UIDs) live in go-tcg-storage, and an internal core can change
-freely, or move into go-tcg-storage later. `cmd/` does not exist yet; it
-arrives with stage 2.
+descriptors, UIDs, socket messages) live in go-tcg-storage, and an
+internal core can change freely, or move into go-tcg-storage later. The
+QEMU stand-in joins `cmd/` in stage 3.
+
+## Trying it out
+
+`tper-emu` serves a simulated drive on a UNIX socket, and
+go-tcg-storage's command-line tools take the socket in place of a device:
+
+```
+go run ./cmd/tper-emu --socket /tmp/tper.sock &
+tcgdiskstat /tmp/tper.sock
+tcgsdiag /tmp/tper.sock
+```
+
+The drive lives in memory until `tper-emu` stops. The tools need the
+go-tcg-storage changes on the fork for now; `task gate` builds them from
+the version that `go.mod` selects and runs them against `tper-emu`.
 
 ---
 

@@ -19,10 +19,11 @@ security protocol, a ComID and a buffer.
   only simulator API that go-tcg-storage's tests use (see the
   [module boundary](../../docs/roadmap.md#module-boundary)), so keep it
   small and stable.
-- From step 2.0: the socket server behind `cmd/tper-emu`; from stage 3
-  also the QEMU stand-in in `cmd/`. The protocol's message types and the host-side
-  socket `drive.DriveIntf` live in go-tcg-storage (fork), because the
-  host uses them too.
+- `internal/server/` — the socket server, which `cmd/tper-emu` runs; from
+  stage 3 also the QEMU stand-in in `cmd/`. The protocol's messages
+  (`pkg/drive/tpersock`) and the host-side socket drive (`pkg/drive`,
+  opened by `drive.Open`) live in go-tcg-storage (fork), because the host
+  uses them too.
 
 ## Why drive.DriveIntf
 
@@ -84,9 +85,23 @@ shape the core's API:
 - The core is the single source of truth for TCG state; the front end
   only caches what it must enforce.
 
-Step 2.0 builds what connects and forwards commands: HELLO with its
+Step 2.0 built what connects and forwards commands: HELLO with its
 SNAPSHOT event, IF_SEND and IF_RECV. Events for locking changes, RESET,
-MBR_READ and ERASE follow in stage 3; do not build them earlier.
+MBR_READ and ERASE follow in stage 3; do not build them earlier. The
+package documentation of `tpersock` is the normative description of the
+implemented part; the design's section "As built in step 2.0" records
+what the drafts left open. Keep these invariants:
+
+1. **0x00 stays with the front end.** Front ends behind the socket list
+   security protocols 0x00 to 0x02 as fixed (*Pyrite SSC* §3.3.2) and
+   forward only 0x01 and 0x02; the server never sees 0x00.
+2. **Every reply has its request type's layout,** whatever its status. Only
+   a request type the server does not implement gets the status alone.
+3. **Events precede their reply** and carry generations that increase on
+   a connection and across connections.
+4. **Malformed payloads keep the connection, broken frames end it.** A
+   payload that does not decode gets PROTOCOL_ERROR; an oversized message
+   or a reply from the front end closes the connection.
 
 ## Typical tasks
 
@@ -94,9 +109,8 @@ MBR_READ and ERASE follow in stage 3; do not build them earlier.
   stages need them.
 - Route a new security protocol from the adapter into the core's
   interface layer.
-- Step 2.0: implement the socket server here, and the message codec and
-  the socket drive in go-tcg-storage. Stage 3: events, resets and the
-  QEMU stand-in.
+- Stage 3: events, resets and the QEMU stand-in, on top of
+  `internal/server` here and `tpersock` in go-tcg-storage.
 
 ## Boundary with other agents
 

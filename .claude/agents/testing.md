@@ -45,8 +45,13 @@ Gates per stage (details in the roadmap):
 - Stage 3: go-tcg-storage's Go tests against the external `tper-emu`.
 
 In-process acceptance tests are fast; run them with the normal
-`go test ./...`, without build tags. Only tests against an external
-emulator process (from step 2.0) may need a flag or a build tag.
+`go test ./...`, without build tags. This includes the socket path:
+`internal/server`'s tests serve the core on a UNIX socket in the test
+process and open it with go-tcg-storage's `core.NewCore`, as the tools
+do. The tools themselves run in `task gate` (`scripts/gate.sh`), which is
+part of `task verify` and CI: it builds them from the go-tcg-storage
+version that `go.mod` selects, starts `tper-emu` and checks their output.
+Extend its checks with each step's gate.
 
 If go-tcg-storage behaves against the spec, write the test against the
 spec, document the deviation, and fix go-tcg-storage in the fork instead
