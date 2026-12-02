@@ -77,6 +77,7 @@ func TestRejectedCommands(t *testing.T) {
 		proto drive.SecurityProtocol
 		sps   uint16
 	}{
+		{name: "protocol 0x00, certificate data", proto: drive.SecurityProtocolInformation, sps: 0x0001},
 		{name: "protocol 0x02", proto: drive.SecurityProtocolTCGTPer, sps: 0x0000},
 		{name: "inactive ComID", proto: drive.SecurityProtocolTCGManagement, sps: 0x1000},
 		{name: "negative protocol", proto: -1, sps: 0x0001},
@@ -136,5 +137,36 @@ func TestClose(t *testing.T) {
 		if !errors.Is(err, ErrClosed) {
 			t.Errorf("%s after Close = %v, want %v", name, err, ErrClosed)
 		}
+	}
+}
+
+// TestSecurityProtocolList checks the supported security protocol list:
+// 0x00, which the drive answers itself, and 0x01, which the core
+// implements.
+//
+// Ref: SPC-4 §7.7.1.3, Table 512.
+func TestSecurityProtocolList(t *testing.T) {
+	data := bytes.Repeat([]byte{0xFF}, 16)
+	if err := newSimulator(t).IFRecv(drive.SecurityProtocolInformation, 0x0000, &data); err != nil {
+		t.Fatalf("IFRecv: %v", err)
+	}
+	want := []byte{
+		0x00, 0x00, 0x00, 0x00, 0x00, 0x00, // Reserved
+		0x00, 0x02, // List length
+		0x00, 0x01, // Supported protocols
+		0x00, 0x00, 0x00, 0x00, 0x00, 0x00, // Pad bytes
+	}
+	if !bytes.Equal(data, want) {
+		t.Errorf("IFRecv = % x, want % x", data, want)
+	}
+}
+
+// TestIFSendProtocolInformation checks that security protocol 0x00 has
+// no IF-SEND.
+//
+// Ref: SIIS v1.20 §6.3.1, Table 23.
+func TestIFSendProtocolInformation(t *testing.T) {
+	if err := newSimulator(t).IFSend(drive.SecurityProtocolInformation, 0x0000, []byte{0}); err != drive.ErrNotSupported {
+		t.Errorf("IFSend error = %v, want %v", err, drive.ErrNotSupported)
 	}
 }

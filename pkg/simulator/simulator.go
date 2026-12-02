@@ -55,12 +55,15 @@ func New() (*Simulator, error) {
 //
 // Returns nil once the command is processed, drive.ErrNotSupported if the
 // drive rejects it, or ErrClosed after Close.
+//
+// Security protocol 0x00 has no IF-SEND (SIIS v1.20 §6.3.1, Table 23), so
+// the drive rejects it.
 func (s *Simulator) IFSend(proto drive.SecurityProtocol, sps uint16, data []byte) error {
 	if s.closed.Load() {
 		return ErrClosed
 	}
 	p, ok := protocolID(proto)
-	if !ok {
+	if !ok || proto == drive.SecurityProtocolInformation {
 		return drive.ErrNotSupported
 	}
 	return driveError(s.tper.IFSend(p, sps, data))
@@ -76,10 +79,12 @@ func (s *Simulator) IFSend(proto drive.SecurityProtocol, sps uint16, data []byte
 // Returns nil once the response is in the buffer, drive.ErrNotSupported
 // if the drive rejects the command, or ErrClosed after Close.
 //
-// The response is copied into the array behind *data and the rest of the
-// buffer is set to zero, as a device pads a response shorter than the
-// allocation length (Core Spec §3.3.6.2). *data itself is never replaced,
-// because go-tcg-storage's callers keep reading the array they passed in.
+// The drive answers security protocol 0x00 itself and forwards the other
+// protocols to the core. The response is copied into the array behind
+// *data and the rest of the buffer is set to zero, as a device pads a
+// response shorter than the allocation length (Core Spec §3.3.6.2). *data
+// itself is never replaced, because go-tcg-storage's callers keep reading
+// the array they passed in.
 func (s *Simulator) IFRecv(proto drive.SecurityProtocol, sps uint16, data *[]byte) error {
 	if s.closed.Load() {
 		return ErrClosed
@@ -89,13 +94,44 @@ func (s *Simulator) IFRecv(proto drive.SecurityProtocol, sps uint16, data *[]byt
 		return drive.ErrNotSupported
 	}
 	buf := *data
-	resp, err := s.tper.IFRecv(p, sps, allocLen(buf))
+	var resp []byte
+	var err error
+	if proto == drive.SecurityProtocolInformation {
+		resp, err = s.protocolInformation(sps)
+	} else {
+		resp, err = s.tper.IFRecv(p, sps, allocLen(buf))
+	}
 	if err != nil {
 		return driveError(err)
 	}
 	n := copy(buf, resp)
 	clear(buf[n:])
 	return nil
+}
+
+// protocolInformation answers an IF-RECV on security protocol 0x00, which
+// belongs to the storage controller rather than to the TPer.
+//
+// Parameters:
+//   - sps: the SP Specific field; 0x0000 asks for the supported security
+//     protocol list.
+//
+// Returns the list, holding 0x00 and the protocols the core implements,
+// or drive.ErrNotSupported for any other SP Specific value. That includes
+// certificate data (0x0001), which the simulated drive does not provide;
+// go-tcg-storage's drive.Certificate then fails as it does for drives that
+// reject it.
+//
+// Ref: SPC-4 §7.7.1.3, Table 512; SIIS v1.20 §4.6.1, §6.6.2.
+func (s *Simulator) protocolInformation(sps uint16) ([]byte, error) {
+	if sps != 0x0000 {
+		return nil, drive.ErrNotSupported
+	}
+	protos := []drive.SecurityProtocol{drive.SecurityProtocolInformation}
+	for _, p := range s.tper.Protocols() {
+		protos = append(protos, drive.SecurityProtocol(p))
+	}
+	return drive.EncodeSecurityProtocolList(protos)
 }
 
 // Identify returns the identity of the simulated drive.
