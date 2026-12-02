@@ -63,17 +63,16 @@ func TestGoTCGStorageDiscovery0(t *testing.T) {
 }
 
 // TestGoTCGStorageSecurityProtocols checks the security protocols that
-// go-tcg-storage finds: 0x00 and 0x01. Security protocol 0x02 follows with
-// ComID management.
+// go-tcg-storage finds: 0x00, 0x01 and 0x02, which every SSC requires.
 //
-// Ref: SPC-4 §7.7.1.3, Table 512.
+// Ref: SPC-4 §7.7.1.3, Table 512; Pyrite SSC v2.01 §3.3.2.
 func TestGoTCGStorageSecurityProtocols(t *testing.T) {
 	got, err := drive.SecurityProtocols(openCore(t).DriveIntf)
 	if err != nil {
 		t.Fatalf("drive.SecurityProtocols: %v", err)
 	}
 	want := []drive.SecurityProtocol{
-		drive.SecurityProtocolInformation, drive.SecurityProtocolTCGManagement,
+		drive.SecurityProtocolInformation, drive.SecurityProtocolTCGManagement, drive.SecurityProtocolTCGTPer,
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("drive.SecurityProtocols = %v, want %v", got, want)

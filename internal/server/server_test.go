@@ -325,9 +325,12 @@ func TestCommandFailures(t *testing.T) {
 		p    encoding.BinaryMarshaler
 		want tpersock.Status
 	}{
-		// Security protocol 0x02 arrives with ComID management in step 2a.
-		{name: "IF_SEND protocol 0x02", typ: tpersock.TypeIFSend, p: ifSend(0x02, 0x0004, 1), want: tpersock.StatusUnsupported},
-		{name: "IF_RECV protocol 0x02", typ: tpersock.TypeIFRecv, p: ifRecv(0x02, 0x0000, 512), want: tpersock.StatusUnsupported},
+		{name: "IF_SEND protocol 0x03", typ: tpersock.TypeIFSend, p: ifSend(0x03, 0x1000, 8), want: tpersock.StatusUnsupported},
+		{name: "IF_RECV protocol 0x03", typ: tpersock.TypeIFRecv, p: ifRecv(0x03, 0x1000, 512), want: tpersock.StatusUnsupported},
+		// GET_COMID needs dynamic ComIDs, which the core does not have.
+		{name: "GET_COMID", typ: tpersock.TypeIFRecv, p: ifRecv(0x02, 0x0000, 512), want: tpersock.StatusInvalid},
+		// A HANDLE_COMID_REQUEST is at least 8 bytes long.
+		{name: "HANDLE_COMID_REQUEST cut short", typ: tpersock.TypeIFSend, p: ifSend(0x02, 0x1000, 4), want: tpersock.StatusInvalid},
 		{name: "IF_SEND inactive ComID", typ: tpersock.TypeIFSend, p: ifSend(0x01, 0x1000, 1), want: tpersock.StatusInvalid},
 		{name: "IF_RECV inactive ComID", typ: tpersock.TypeIFRecv, p: ifRecv(0x01, 0x1000, 512), want: tpersock.StatusInvalid},
 		{name: "IF_SEND beyond the maximum transfer", typ: tpersock.TypeIFSend, p: ifSend(0x01, 0x0001, 1025), want: tpersock.StatusInvalid},

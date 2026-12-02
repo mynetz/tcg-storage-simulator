@@ -1,0 +1,149 @@
+package tper
+
+import (
+	"fmt"
+
+	"github.com/open-source-firmware/go-tcg-storage/pkg/core/comid"
+)
+
+// comIDState is the state that the TPer keeps for a statically allocated
+// ComID.
+//
+// Ref: Core Spec §3.3.4.7 "Communication Layer Commands".
+type comIDState struct {
+	// response is the encoded response to the latest HANDLE_COMID_REQUEST
+	// on the ComID, which GET_COMID_RESPONSE returns, or nil if there is
+	// none.
+	response []byte
+	// clearOnRead marks a response that is cleared once the host has
+	// retrieved it entirely, as the response to STACK_RESET is.
+	clearOnRead bool
+}
+
+// staticComID returns the state of a statically allocated ComID.
+//
+// Parameters:
+//   - comID: the ComID.
+//
+// Returns the state and true, or nil and false if comID is not one of the
+// ComIDs that the profile allocates statically.
+//
+// The caller holds t.mu.
+func (t *TPer) staticComID(comID uint16) (*comIDState, bool) {
+	i := int(comID) - int(t.profile.BaseComID)
+	if i < 0 || i >= len(t.comIDs) {
+		return nil, false
+	}
+	return &t.comIDs[i], true
+}
+
+// extendedComIDState returns the state of an Extended ComID.
+//
+// Parameters:
+//   - e: the Extended ComID.
+//
+// Returns Issued for a statically allocated ComID with the extension
+// 0x0000, and Invalid for every other Extended ComID.
+//
+// Statically allocated ComIDs are always active and have the extension
+// 0x0000 (Pyrite SSC §3.3.3); without sessions, an active ComID is Issued.
+// The TPer issues no other ComIDs, so any other Extended ComID has not
+// been issued since the last reset, which makes it Invalid.
+//
+// The caller holds t.mu.
+//
+// Ref: Core Spec §3.3.3, §3.3.3.1; Pyrite SSC v2.01 §3.3.3.
+func (t *TPer) extendedComIDState(e comid.ExtendedComID) comid.State {
+	if _, ok := t.staticComID(e.ComID); ok && e.Extension == 0x0000 {
+		return comid.StateIssued
+	}
+	return comid.StateInvalid
+}
+
+// handleComIDRequest processes a HANDLE_COMID_REQUEST on a statically
+// allocated ComID and keeps its response for GET_COMID_RESPONSE.
+//
+// Parameters:
+//   - comID: the ComID of the IF-SEND.
+//   - st: the state of that ComID.
+//   - data: the payload of the IF-SEND.
+//
+// Returns nil once the request is processed, an error wrapping
+// ErrInvalidTransferLength if data is shorter than the 8 bytes of a
+// request, or an error of go-tcg-storage's encoders, which would be a bug.
+//
+// The request concerns the Extended ComID in its payload, which need not
+// be the ComID of the IF-SEND: VERIFY_COMID_VALID reports the state of
+// that Extended ComID, and STACK_RESET resets its stack if it is active
+// and fails otherwise. Nothing below the interface layer keeps state per
+// ComID yet, so a stack reset has nothing to clear. A request code the
+// TPer does not know is an error in the payload, answered with "No
+// Response Available".
+//
+// Ref: Core Spec §3.3.4.7.1; §3.3.4.7.3, Table 31; §3.3.4.7.4,
+// Tables 32 and 33; §3.3.4.7.5, Tables 35 and 36.
+func (t *TPer) handleComIDRequest(comID uint16, st *comIDState, data []byte) error {
+	var req comid.Request
+	if err := req.UnmarshalBinary(data); err != nil {
+		return fmt.Errorf("%w: HANDLE_COMID_REQUEST of %d bytes", ErrInvalidTransferLength, len(data))
+	}
+
+	resp := comid.Response{ExtendedComID: req.ExtendedComID, Code: req.Code}
+	clearOnRead := false
+	var err error
+	switch req.Code {
+	case comid.RequestVerifyComIDValid:
+		// The TPer has no real-time clock, so all times are zero.
+		resp.Data, err = comid.VerifyComIDValid{State: t.extendedComIDState(req.ExtendedComID)}.MarshalBinary()
+	case comid.RequestStackReset:
+		status := comid.StackResetFailure
+		if t.extendedComIDState(req.ExtendedComID) == comid.StateIssued {
+			status = comid.StackResetSuccess
+		}
+		resp.Data, err = status.MarshalBinary()
+		clearOnRead = true
+	default:
+		resp = comid.Response{ExtendedComID: comid.ExtendedComID{ComID: comID}}
+	}
+	if err != nil {
+		return fmt.Errorf("tper: encode the %v response: %w", req.Code, err)
+	}
+
+	b, err := resp.MarshalBinary()
+	if err != nil {
+		return fmt.Errorf("tper: encode the %v response: %w", req.Code, err)
+	}
+	st.response, st.clearOnRead = b, clearOnRead
+	return nil
+}
+
+// getComIDResponse answers a GET_COMID_RESPONSE on a statically allocated
+// ComID.
+//
+// Parameters:
+//   - st: the state of the ComID.
+//   - allocLen: the allocation length of the IF-RECV.
+//
+// Returns the response to the latest HANDLE_COMID_REQUEST, or "No
+// Response Available" with all fields zero if there is none, or an error
+// of go-tcg-storage's encoder, which would be a bug. The caller truncates
+// the response to the allocation length.
+//
+// The response to STACK_RESET is cleared once the host has retrieved it
+// entirely; other responses stay until the next request, so that
+// consecutive GET_COMID_RESPONSE commands return the same data.
+//
+// Ref: Core Spec §3.3.4.7, §3.3.4.7.2; §3.3.4.7.3, Table 31; §3.3.4.7.5.
+func (t *TPer) getComIDResponse(st *comIDState, allocLen uint32) ([]byte, error) {
+	resp := st.response
+	if resp == nil {
+		var err error
+		if resp, err = (comid.Response{}).MarshalBinary(); err != nil {
+			return nil, fmt.Errorf("tper: encode No Response Available: %w", err)
+		}
+	}
+	if st.clearOnRead && uint64(allocLen) >= uint64(len(resp)) {
+		st.response, st.clearOnRead = nil, false
+	}
+	return resp, nil
+}

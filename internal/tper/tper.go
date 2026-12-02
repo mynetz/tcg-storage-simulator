@@ -2,6 +2,7 @@ package tper
 
 import (
 	"fmt"
+	"sync"
 
 	"github.com/open-source-firmware/go-tcg-storage/pkg/core/feature"
 )
@@ -14,18 +15,28 @@ import (
 // does not import.
 const ProtocolTCG uint8 = 0x01 // Ref: Core Spec §3.3, Table 25
 
+// ProtocolTPer is the security protocol of the TPer and communication
+// layers, which carries ComID management.
+const ProtocolTPer uint8 = 0x02 // Ref: Core Spec §3.3, Table 25; §3.3.4.3
+
 // comIDLevel0Discovery is the ComID that Level 0 Discovery uses.
 const comIDLevel0Discovery uint16 = 0x0001 // Ref: Core Spec §3.3.3, Table 26
 
 // TPer is the core of a simulated drive.
 //
-// A TPer is safe for concurrent use: it holds no state that commands
-// change.
+// A TPer is safe for concurrent use. One mutex guards its state, and every
+// command runs to completion under it, so commands complete in the order
+// they arrive, as the interface requires (SIIS v1.20 §4.7.1).
 type TPer struct {
 	profile Profile
+
+	mu sync.Mutex
+	// comIDs holds the state of the statically allocated ComIDs, indexed
+	// by ComID minus the base ComID.
+	comIDs []comIDState
 }
 
-// New returns a TPer with the given profile.
+// New returns a TPer with the given profile, in its factory state.
 //
 // Parameters:
 //   - p: the profile of the drive; see Pyrite for the default.
@@ -36,7 +47,7 @@ func New(p Profile) (*TPer, error) {
 	if err := p.validate(); err != nil {
 		return nil, err
 	}
-	return &TPer{profile: p}, nil
+	return &TPer{profile: p, comIDs: make([]comIDState, p.NumComIDs)}, nil
 }
 
 // Protocols returns the security protocols the core implements, in
@@ -46,7 +57,7 @@ func New(p Profile) (*TPer, error) {
 // 0x00, which they answer themselves, to build the supported security
 // protocol list.
 func (t *TPer) Protocols() []uint8 {
-	return []uint8{ProtocolTCG}
+	return []uint8{ProtocolTCG, ProtocolTPer}
 }
 
 // SSC returns the Level 0 Discovery feature code of the Security
@@ -67,22 +78,33 @@ func (t *TPer) SSC() feature.FeatureCode {
 // Parameters:
 //   - proto: the security protocol.
 //   - comID: the ComID from the SP Specific field.
-//   - the payload, unnamed: no command the core implements reads one yet.
+//   - data: the payload; its length is the transfer length.
 //
 // Returns nil once the command is processed, or an error wrapping
-// ErrUnsupportedProtocol or ErrUnsupportedComID.
+// ErrUnsupportedProtocol, ErrUnsupportedComID or ErrInvalidTransferLength
+// for a command the TPer rejects at the interface level.
 //
 // Level 0 Discovery defines no IF-SEND: the TPer takes the payload,
-// discards it and reports success (Core Spec §3.3.6.1).
-func (t *TPer) IFSend(proto uint8, comID uint16, _ []byte) error {
-	if proto != ProtocolTCG {
-		return fmt.Errorf("%w: 0x%02x", ErrUnsupportedProtocol, proto)
-	}
-	switch comID {
-	case comIDLevel0Discovery:
-		return nil
+// discards it and reports success (Core Spec §3.3.6.1). On security
+// protocol 0x02, an IF-SEND to a statically allocated ComID is a
+// HANDLE_COMID_REQUEST.
+func (t *TPer) IFSend(proto uint8, comID uint16, data []byte) error {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	switch proto {
+	case ProtocolTCG:
+		if comID == comIDLevel0Discovery {
+			return nil
+		}
+		return unsupportedComID(comID)
+	case ProtocolTPer:
+		st, ok := t.staticComID(comID)
+		if !ok {
+			return unsupportedComID(comID)
+		}
+		return t.handleComIDRequest(comID, st, data)
 	default:
-		return fmt.Errorf("%w: 0x%04x", ErrUnsupportedComID, comID)
+		return fmt.Errorf("%w: 0x%02x", ErrUnsupportedProtocol, proto)
 	}
 }
 
@@ -94,26 +116,55 @@ func (t *TPer) IFSend(proto uint8, comID uint16, _ []byte) error {
 //   - allocLen: the allocation length of the command in bytes.
 //
 // Returns the response, at most allocLen bytes long, or an error wrapping
-// ErrUnsupportedProtocol or ErrUnsupportedComID. The front end copies the
-// response into the host buffer and pads the rest.
+// ErrUnsupportedProtocol or ErrUnsupportedComID for a command the TPer
+// rejects at the interface level. The front end copies the response into
+// the host buffer and pads the rest.
 //
-// A Level 0 Discovery response longer than the allocation length is
-// truncated (Core Spec §3.3.6.2).
+// A response longer than the allocation length is truncated, as Level 0
+// Discovery (Core Spec §3.3.6.2) and GET_COMID_RESPONSE (§3.3.4.7.2)
+// require. On security protocol 0x02, an IF-RECV from a statically
+// allocated ComID is a GET_COMID_RESPONSE.
 func (t *TPer) IFRecv(proto uint8, comID uint16, allocLen uint32) ([]byte, error) {
-	if proto != ProtocolTCG {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	var resp []byte
+	var err error
+	switch proto {
+	case ProtocolTCG:
+		if comID != comIDLevel0Discovery {
+			return nil, unsupportedComID(comID)
+		}
+		resp, err = t.level0()
+	case ProtocolTPer:
+		st, ok := t.staticComID(comID)
+		if !ok {
+			return nil, unsupportedComID(comID)
+		}
+		resp, err = t.getComIDResponse(st, allocLen)
+	default:
 		return nil, fmt.Errorf("%w: 0x%02x", ErrUnsupportedProtocol, proto)
 	}
-	switch comID {
-	case comIDLevel0Discovery:
-		resp, err := t.level0()
-		if err != nil {
-			return nil, err
-		}
-		if uint64(len(resp)) > uint64(allocLen) {
-			resp = resp[:allocLen]
-		}
-		return resp, nil
-	default:
-		return nil, fmt.Errorf("%w: 0x%04x", ErrUnsupportedComID, comID)
+	if err != nil {
+		return nil, err
 	}
+	if uint64(len(resp)) > uint64(allocLen) {
+		resp = resp[:allocLen]
+	}
+	return resp, nil
+}
+
+// unsupportedComID returns the error for a command on a ComID that the
+// TPer does not serve.
+//
+// Parameters:
+//   - comID: the ComID.
+//
+// Returns an error wrapping ErrUnsupportedComID.
+//
+// The TPer reports such commands as "Other Invalid Command Parameter",
+// whether the ComID is reserved, inactive or unknown, as Pyrite permits.
+//
+// Ref: Core Spec §3.3.3.2, §3.3.3.3; Pyrite SSC v2.01 §3.3.3.
+func unsupportedComID(comID uint16) error {
+	return fmt.Errorf("%w: 0x%04x", ErrUnsupportedComID, comID)
 }
