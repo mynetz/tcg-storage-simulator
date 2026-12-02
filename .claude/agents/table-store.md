@@ -13,17 +13,17 @@ evaluation and returns typed cell values or a status code.
 
 ## Scope
 
-- `pkg/tpertable/` — SP objects, table registry, row storage,
-  column-type enforcement, life cycle state machine, ACE evaluator.
-- `pkg/templates/base/`, `admin/`, `crypto/`, `locking/` — Core Spec
-  template definitions and the Get/Set/Next/CreateRow handlers that
-  close over the store. (Clock and Log templates are Opal; stub them
-  for Pyrite.)
-- `pkg/uid/` — the UID catalogue (Core Spec §6.3) is a sibling package
-  that `tpertable` and every template depend on.
-- SSC-specific preconfiguration is layered in by `pkg/ssc/pyrite/`,
-  `pkg/ssc/opalite/`, `pkg/ssc/opal230/` — that code calls into us; we
-  do not hardcode SSC tables here.
+- In this repository, under `internal/`: SP objects, table registry,
+  row storage, column-type enforcement, life cycle state machine, ACE
+  evaluator, and the Core Spec templates (Base, Admin, Crypto, Locking)
+  with the Get/Set/Next/CreateRow handlers that close over the store.
+  (Clock and Log templates are Opal; stub them for Pyrite.)
+- The UID catalogue (Core Spec §6.3) is a shared definition in
+  go-tcg-storage `pkg/core/uid`. Add missing UIDs there (fork), not
+  here.
+- SSC-specific preconfiguration (Pyrite now, Opalite and Opal later) is
+  layered in by the SSC personality — that code calls into us; we do
+  not hardcode SSC tables here.
 
 ## Key spec anchors
 
@@ -114,9 +114,9 @@ use.
 - §6.2 *Reserved UIDs* — e.g. Session Manager `0x00..FF`, `ThisSP`,
   `SMUID`.
 - §6.3 *Assigned UIDs* — authoritative catalogue. Mirror this catalogue
-  in `pkg/uid/`. Every constant carries `// Ref: Core Spec §6.3
-  row for "<spec name>"` and, where applicable, the numeric value in a
-  trailing comment.
+  in go-tcg-storage `pkg/core/uid`. Every constant carries
+  `// Ref: Core Spec §6.3 row for "<spec name>"` and, where applicable,
+  the numeric value in a trailing comment.
 
 ## Invariants
 
@@ -146,7 +146,10 @@ use.
    methods.** Activate is the transition out (*Pyrite SSC* §5.1.1).
    Keep the gate logic here; call it from method dispatch.
 
-## API shape (planned)
+## API shape (sketch)
+
+`uid` is go-tcg-storage's `pkg/core/uid`; `StatusCode` stands for its
+method status codes.
 
 ```go
 type SP struct {
@@ -160,9 +163,9 @@ type SP struct {
 type Table interface {
     UID() uid.UID
     Kind() TableKind              // Object or Byte
-    Get(rowID uid.UID, col ColumnRef, out *stream.Encoder) method.StatusCode
-    Set(rowID uid.UID, col ColumnRef, val Value) method.StatusCode
-    Next(from uid.UID, count int) ([]uid.UID, method.StatusCode)
+    Get(rowID uid.UID, col ColumnRef) (Value, StatusCode)
+    Set(rowID uid.UID, col ColumnRef, val Value) StatusCode
+    Next(from uid.UID, count int) ([]uid.UID, StatusCode)
     // ...
 }
 

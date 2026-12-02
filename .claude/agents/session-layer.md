@@ -12,17 +12,20 @@ method invocation against the table store.
 
 ## Scope
 
-- `pkg/session/` — ControlSession, Session, session table, TSN
-  allocation, HSN tracking, transaction stack.
-- `pkg/method/` — method dispatch: `(InvokingUID, MethodUID) →
-  handler(args...) → (results, status)`. Argument unmarshalling from
-  tokens, result marshalling to tokens.
+All of it lives in this repository, under `internal/`:
+
+- Sessions: ControlSession, Session, session table, TSN allocation, HSN
+  tracking, transaction stack.
+- Method dispatch: `(InvokingUID, MethodUID) → handler(args...) →
+  (results, status)`. Argument unmarshalling from tokens, result
+  marshalling to tokens.
 - The Session Manager itself (InvokingUID `0x0000_0000_0000_00FF`), its
   methods, and the ControlSession conventions.
 
-The session layer does not own the token codec (see `stream-encoding`),
-the table semantics (see `table-store`), or the SSC-specific
-preconfiguration (see `pyrite-ssc`).
+The session layer does not own the token codec (see `stream-encoding`;
+it lives in go-tcg-storage), the method status codes and UIDs (shared
+definitions in go-tcg-storage), the table semantics (see `table-store`),
+or the SSC-specific preconfiguration (see `pyrite-ssc`).
 
 ## Key spec anchors
 
@@ -104,18 +107,20 @@ numeric values from Table 166.
    "we loaded the challenge but did not verify") is never visible; the
    table store is a pure consultation here.
 
-## Method dispatch shape (planned)
+## Method dispatch shape (sketch)
 
 ```go
 // A MethodHandler runs a single method invocation inside a Session.
+// stream is go-tcg-storage's pkg/core/stream; StatusCode stands for its
+// method status codes.
 type MethodHandler func(
-    ctx *MethodCtx,       // session, SP, authority, transaction depth
-    args *stream.Decoder, // positional + named args remain to be read
-) (results []stream.Token, status method.StatusCode, err error)
+    ctx *MethodCtx,   // session, SP, authority, transaction depth
+    args stream.List, // positional + named args, already decoded
+) (results stream.List, status StatusCode)
 
 // Registry keyed by (InvokingUID, MethodUID). The table-store agent
-// populates entries that dispatch to table methods; ssc/pyrite populates
-// SSC-specific ones (Activate, Revert, RevertSP).
+// populates entries that dispatch to table methods; the Pyrite
+// personality populates SSC-specific ones (Activate, Revert, RevertSP).
 ```
 
 Keep registration explicit — no reflection. Every handler cites its
@@ -141,7 +146,7 @@ spec section.
   (TSN, HSN) from a typed struct.
 - **`stream-encoding`** lends you `Decode`/`Encode`. You do not poke
   atom internals — if you need a new control-token helper, extend the
-  stream API rather than open-coding it here.
+  stream API in go-tcg-storage rather than open-coding it here.
 - **`table-store`**: you invoke handlers that mutate or read the store.
   You pass in an authenticated principal; the store checks ACLs.
 - **`pyrite-ssc`** registers the Pyrite-specific Session Manager/SP
