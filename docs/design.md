@@ -182,10 +182,13 @@ Notes from the drafts, with the stage that implements them:
   Erase effects. Without media encryption, this is what makes data
   unrecoverable (stage 3 and later).
 
-In stage 1, everything except Level 0 Discovery is rejected. A TPer without
-dynamic ComID allocation may report "Other Invalid Command Parameter" for
-inactive ComIDs (*Core Spec* §3.3.3.2, §3.3.3.3); ComID management and its
-states follow in stage 2a.
+In stage 1, everything except Level 0 Discovery is rejected. Step 2a adds
+ComID management on the statically allocated ComIDs: VERIFY_COMID_VALID
+and STACK_RESET, whose responses GET_COMID_RESPONSE returns (*Core Spec*
+§3.3.4.7). The TPer has no dynamic ComIDs
+([issue #5](https://github.com/mynetz/tcg-storage-simulator/issues/5)), so
+it rejects GET_COMID, and it reports "Other Invalid Command Parameter" for
+inactive and unsupported ComIDs, as *Pyrite SSC* §3.3.3 allows.
 
 ### Concurrency
 
@@ -390,6 +393,10 @@ Settled for this repository:
 - Front ends behind the socket list security protocols 0x00 to 0x02 as
   fixed (*Pyrite SSC* §3.3.2), so HELLO carries no protocol list (step
   2.0).
+- The TPer has statically allocated ComIDs only, which *Pyrite SSC* Table 4
+  allows; dynamic ComID management is
+  [issue #5](https://github.com/mynetz/tcg-storage-simulator/issues/5)
+  (step 2a).
 
 ### Open questions
 
