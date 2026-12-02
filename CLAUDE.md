@@ -9,9 +9,12 @@ CONTRIBUTING.md wins.
 ## Status
 
 Rework in progress, stage by stage as laid out in
-[`docs/roadmap.md`](docs/roadmap.md). `main` holds documentation only. The
-earlier implementation on `wip/phase-1-pyrite-ssc` is reference material:
-port from it selectively, never build on it.
+[`docs/roadmap.md`](docs/roadmap.md); [`docs/design.md`](docs/design.md)
+describes the components. Stage 1 is done: the simulator answers Level 0
+Discovery, and go-tcg-storage's tests open it through
+`internal/testhelper`. The earlier implementation on
+`wip/phase-1-pyrite-ssc` is reference material: port from it selectively,
+never build on it.
 
 ## Design inspiration: google/go-tpm
 

@@ -6,7 +6,8 @@ side of the TCG Storage protocol stack, so that host software, first of all
 can be developed and tested without real hardware. Later, the same TPer core
 runs as an external emulator behind QEMU's emulated NVMe controller.
 
-> **Status:** rework in progress. `main` holds documentation only. See
+> **Status:** rework in progress. Stage 1 is done: go-tcg-storage discovers
+> the simulator as a Pyrite SSC 2.01 drive. See
 > [docs/roadmap.md](docs/roadmap.md) for the stages, and
 > [CONTRIBUTING.md](CONTRIBUTING.md) for the rules every change follows.
 
@@ -143,6 +144,7 @@ implementation on `wip/phase-1-pyrite-ssc`.
 ```
 tcg-storage-simulator/
 ├── README.md, CONTRIBUTING.md, CLAUDE.md, LICENSE
+├── docs/design.md          components, core API, front ends, socket protocol
 ├── docs/roadmap.md         stages, gates, module boundary
 ├── .claude/agents/         subagent instructions per layer
 ├── go.mod                  stage 1: module github.com/mynetz/tcg-storage-simulator
@@ -153,8 +155,8 @@ tcg-storage-simulator/
 
 Only the entry point is public. The reusable building blocks (codecs,
 descriptors, UIDs) live in go-tcg-storage, and an internal core can change
-freely, or move into go-tcg-storage later. The Go parts of this tree do not
-exist yet; the layout is a plan, not a claim.
+freely, or move into go-tcg-storage later. `cmd/` does not exist yet; it
+arrives with stage 3.
 
 ---
 

@@ -2,7 +2,8 @@
 
 The rework proceeds in stages. Each stage ends with a gate that
 go-tcg-storage can observe. A stage that touches both repositories uses the
-same branch name in both (see [CONTRIBUTING.md](../CONTRIBUTING.md)).
+same branch name in both (see [CONTRIBUTING.md](../CONTRIBUTING.md)). The
+[design](design.md) describes the components the stages build.
 
 | Stage | Branch | Gate |
 | --- | --- | --- |
@@ -67,43 +68,46 @@ This repository only.
 ## Stage 1: Survive Level 0 Discovery
 
 Gate: go-tcg-storage's `Discovery0` and `drive.SecurityProtocols` run
-against the simulator. They report security protocols 0x00–0x02 and the
-TPer, Locking, Pyrite SSC V2.00 and Supported Data Removal Mechanism
-descriptors that *Pyrite SSC* v2.01 §3.1.1 requires.
+against the simulator. They report security protocols 0x00 and 0x01 and
+the TPer, Locking, Pyrite SSC V2.00 and Supported Data Removal Mechanism
+descriptors that *Pyrite SSC* v2.01 §3.1.1 requires. Security protocol
+0x02 joins the list with ComID management in stage 2a.
 
 go-tcg-storage, first part:
 
 1. Fix the Pyrite descriptor layout (finding 1), pinned by a golden vector.
 2. Decode the Supported Data Removal Mechanism descriptor (finding 2).
-3. Add Level 0 header and descriptor framing types that encode and parse
+3. Pin `core.Discovery0` with Level 0 Discovery responses captured from
+   real drives.
+4. Add Level 0 header and descriptor framing types that encode and parse
    (*Core Spec* §3.3.6).
-4. Let `core.Discovery0` parse through those types, without behaviour
-   change.
-5. Add encoders for the TPer, Locking, Pyrite SSC V2.00 and Supported Data
+5. Let `core.Discovery0` parse through those types.
+6. Add encoders for the TPer, Locking, Pyrite SSC V2.00 and Supported Data
    Removal Mechanism descriptors.
-6. Encode and parse the supported security protocol list (security
+7. Encode and parse the supported security protocol list (security
    protocol 0x00).
-7. Construct a `core.Core` from an existing `drive.DriveIntf` (finding 6),
+8. Construct a `core.Core` from an existing `drive.DriveIntf` (finding 6),
    and document the `IFRecv` buffer contract (finding 7).
 
 Simulator:
 
-1. Initialise the Go module, with a `replace` that points go-tcg-storage at
-   the fork.
+1. Initialise the Go module.
 2. Port the lint configuration and CI from the wip branch, and turn the
    Makefile's targets into a Taskfile.
-3. Add the TPer core: IF-SEND and IF-RECV dispatch by security protocol,
-   with typed errors.
-4. Answer the supported security protocol list.
-5. Answer Level 0 Discovery for a Pyrite SSC 2.01 personality.
-6. Add `pkg/simulator`, whose `New` returns a simulator that implements
+3. Add the TPer core with its profile: IF-SEND and IF-RECV dispatch by
+   security protocol, with typed errors. From here, `go.mod` points
+   go-tcg-storage at the fork with a `replace`.
+4. Answer Level 0 Discovery for the default Pyrite SSC 2.01 profile.
+5. Add `pkg/simulator`, whose `New` returns a simulator that implements
    `drive.DriveIntf`.
+6. Answer the supported security protocol list in `pkg/simulator`, the
+   front end (see the [design](design.md#front-ends)).
 7. Add acceptance tests through go-tcg-storage, and fuzz IF-SEND and
    IF-RECV.
 
 go-tcg-storage, second part, after the simulator branch is pushed:
 
-8. Add `internal/testhelper` with a function that opens an in-process
+9. Add `internal/testhelper` with a function that opens an in-process
    simulator as a `drive.DriveIntf`, and a `Discovery0` test that uses it.
    From here on, go-tcg-storage requires the simulator module (see
    [Module boundary](#module-boundary)).
@@ -116,7 +120,7 @@ TPer behaviour here. Steps may get their own `wip/stage-2-<step>` branches.
 
 | Step | TPer behaviour | Shared definitions in go-tcg-storage | Gate |
 | --- | --- | --- | --- |
-| 2a ComID management | GET_COMID, VERIFY_COMID_VALID, STACK_RESET, TPER_RESET; ComID states | ComID management payloads (*Core Spec* §3.3.4.3.1, §3.3.4.7) | `core.GetComID`, `core.StackReset` |
+| 2a ComID management | GET_COMID, VERIFY_COMID_VALID, STACK_RESET, TPER_RESET; ComID states; security protocol 0x02 in the supported list | ComID management payloads (*Core Spec* §3.3.4.3.1, §3.3.4.7) | `core.GetComID`, `core.StackReset` |
 | 2b Control session | ComPacket handling, synchronous IF-RECV, Properties | Exported packet headers (finding 5), hardened token decoder (finding 4), status codes | `core.NewControlSession` |
 | 2c Sessions | StartSession and SyncSession, EndOfSession, CloseSession | Session Manager arguments | `ControlSession.NewSession`, `Session.Close` |
 | 2d Admin SP | Typed tables, C_PIN (MSID, SID), Get, Set, Next, Authenticate, access control | UIDs for tables, rows and columns | Read the MSID, authenticate as SID, take ownership |

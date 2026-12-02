@@ -71,11 +71,11 @@ and a "pending" flag to fake the command pairing.
 
 ## Socket protocol (stage 3)
 
-The QEMU design drafts (`nvme-tper.rst`) define the framing: a 16-byte
-little-endian header (type, flags, id, size), the requests HELLO,
-IF_SEND, IF_RECV, RESET and MBR_READ, and the events SNAPSHOT,
-RANGE_UPDATE, MBR_UPDATE and ERASE. Two rules already shape the core's
-API:
+The [design](../../docs/design.md#socket-protocol), derived from the QEMU
+drafts, defines the framing: a 16-byte little-endian header (type, flags,
+id, size), the requests HELLO, IF_SEND, IF_RECV, RESET and MBR_READ, and
+the events SNAPSHOT, RANGE_UPDATE, MBR_UPDATE and ERASE. Two rules already
+shape the core's API:
 
 - Events caused by a request travel before that request's reply. The
   core therefore reports effects (range changed, MBR changed, erase) as

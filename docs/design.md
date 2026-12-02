@@ -1,0 +1,340 @@
+# Design
+
+This document describes how the simulator is built. It is derived from two
+drafts by the maintainer that are scoped to QEMU: the design and
+implementation notes for a TPer emulator behind QEMU's emulated NVMe
+controller, and `nvme-tper.rst`, a draft wire specification of the socket
+protocol between QEMU and that emulator. The drafts are not part of this
+repository.
+
+This document adapts them to this repository. QEMU becomes one of several
+front ends, the wire definitions live in go-tcg-storage, and the work
+follows the stages of the [roadmap](roadmap.md). Where this document and
+the drafts disagree, this document applies here.
+
+## Principles
+
+Kept from the drafts:
+
+1. **The TPer core is the single source of truth.** All TCG state —
+   authorities, PINs, locking ranges, the shadow MBR — lives in the core.
+   Front ends keep at most a cache of what they enforce.
+2. **Front ends stay ignorant of TCG semantics.** They forward security
+   protocol payloads unchanged and enforce what the core reports: ranges
+   with enable and locked bits, the shadow MBR state, erase orders.
+3. **One ordered stream.** The effects of a command reach the front end
+   before the command's reply, so a front end never completes a command
+   before it enforces the consequences.
+4. **Fail closed.** A front end that loses the core denies access to every
+   lock-enabled range. It never grants access the core has not confirmed.
+5. **A fixed personality.** The SSC and parameters of a drive are fixed
+   when the drive is created, as `swtpm_setup` manufactures a TPM. Front
+   ends only declare what they can enforce.
+
+Added for this repository:
+
+6. **One core, several front ends.** The same core serves go-tcg-storage's
+   tests in-process and QEMU, a QEMU stand-in and go-tcg-storage's socket
+   drive out of process. It cannot tell them apart.
+7. **Shared wire definitions.** Every message format, from TCG structures
+   to the socket protocol, is defined once in go-tcg-storage and used by
+   both sides.
+8. **A portable, deterministic core.** The core uses only the Go standard
+   library and go-tcg-storage's wire packages; time and randomness are
+   injected.
+
+## Overview
+
+```
+  go-tcg-storage tests ───────► pkg/simulator ──────────────┐
+                                (in-process front end)       │
+                                                             ▼
+  QEMU NVMe controller ─┐                          ┌──────────────────┐
+  QEMU stand-in ────────┼── socket ──► tper-emu ──►│ TPer core        │
+  go-tcg-storage        │              (server)    │ internal/tper    │
+    socket drive ───────┘                          └──────────────────┘
+```
+
+The core is the back end: it implements the TCG Storage security protocols.
+A front end plays the storage controller around it. It receives Security
+Send and Security Receive commands (IF-SEND and IF-RECV), answers what the
+controller owns, forwards the rest, and enforces the locking state on its
+media, if it has any.
+
+| Component | Lives in | Role | Stage |
+| --- | --- | --- | --- |
+| TPer core | simulator `internal/tper`, more `internal/` packages from stage 2 | All TCG behaviour of security protocols 0x01 and 0x02 | 1 |
+| Profile | simulator `internal/tper` | The personality a TPer is created with | 1 |
+| In-process front end | simulator `pkg/simulator` | `drive.DriveIntf` for go-tcg-storage's tests | 1 |
+| Wire definitions | go-tcg-storage leaf packages | Level 0 Discovery, packets, tokens, UIDs, ComID management, socket messages | 1–3 |
+| Socket server | simulator, behind `cmd/tper-emu` | Speaks the socket protocol on behalf of the core | 3 |
+| Socket drive | go-tcg-storage `pkg/drive` or a subpackage | Front end for go-tcg-storage's tools and tests | 3 |
+| QEMU stand-in | simulator `cmd/` | Front end for trying the emulator without QEMU | 3 |
+| Persistence and provisioning | simulator, behind `cmd/tper-emu` and `cmd/tper-setup` | State directory and profiles on disk | later |
+| QEMU front end | QEMU `hw/nvme` | The real controller | later, outside this repository |
+
+## Front ends
+
+| Duty | `pkg/simulator` | QEMU | QEMU stand-in | Socket drive |
+| --- | --- | --- | --- | --- |
+| Answer security protocol 0x00 | yes | yes | yes | yes |
+| Forward security protocols 0x01 and 0x02 | direct call | IF_SEND, IF_RECV | IF_SEND, IF_RECV | IF_SEND, IF_RECV |
+| Enforce locking | no media | yes | prints the state | no media |
+| Report resets | test API | RESET | RESET on request | — |
+| Serve shadow MBR reads | no media | MBR_READ | on request | — |
+
+Security protocol 0x00 belongs to the interface standards, not to TCG: the
+SECURITY PROTOCOL IN command of SPC-4 and the NVMe Security Receive command
+define it (*SIIS* §4.6.1, §6.6.2), and there is no IF-SEND for it (*SIIS*
+§4.3.1, Table 12 and §6.3.1, Table 23). In the drafts QEMU answers it, so
+every front end does.
+The supported security protocol list holds 0x00 plus the protocols the core
+implements: 0x01 from stage 1, 0x02 from stage 2a.
+
+The core reports commands it rejects at the interface level as typed
+errors, and each front end maps them to its interface. `pkg/simulator`
+returns `drive.ErrNotSupported`, as go-tcg-storage's drivers do when a real
+drive rejects a command with "Invalid Field in Command". The socket server
+answers `UNSUPPORTED` or `INVALID`. Any other failure is an internal error.
+
+## TPer core
+
+### API
+
+Stage 1 needs only this:
+
+```go
+func New(p Profile) (*TPer, error)
+func (t *TPer) Protocols() []uint8
+func (t *TPer) IFSend(proto uint8, comID uint16, data []byte) error
+func (t *TPer) IFRecv(proto uint8, comID uint16, allocLen uint32) ([]byte, error)
+```
+
+Later stages extend it towards the core interface of the drafts:
+
+```go
+func (t *TPer) IFSend(proto uint8, comID uint16, data []byte) ([]Effect, error) // stage 3
+func (t *TPer) Reset(r ResetType) ([]Effect, error)                             // stage 3
+func (t *TPer) Snapshot() Snapshot                                              // stage 3
+func (t *TPer) ReadMBR(offset uint64, n uint32) ([]byte, error)                 // shadow MBR
+```
+
+Differences from the drafts:
+
+- There is no `Level0()` accessor. Level 0 Discovery is an IF-RECV on
+  security protocol 0x01, ComID 0x0001, for every front end.
+- Security protocol 0x00 is not part of the core (see
+  [Front ends](#front-ends)).
+- `IFRecv` returns at most `allocLen` bytes; the front end copies them into
+  the host buffer and pads the rest.
+- Effects arrive in stage 3, together with the first front end that
+  consumes them. The core is internal, so its API can change then.
+- The drafts name a package per concern (`internal/sp`, `internal/acl`,
+  `internal/profile`, `internal/state`). Here packages are split off from
+  `internal/tper` when a stage needs them, along the agent scopes.
+
+### Effects
+
+From stage 3, a command that changes what a front end must enforce returns
+effects, as the drafts specify:
+
+- `RangeChanged{Index}`: the front end reads the range from `Snapshot` and,
+  over the socket, sends RANGE_UPDATE.
+- `MBRChanged{}`: MBR_UPDATE.
+- `Erase{SLBA, NLB, Mechanism}`: ERASE.
+
+The core decides the semantics; the transport decides the encoding and
+numbers the events. A range carries four raw bits — read lock enabled,
+write lock enabled, read locked, write locked — and front ends combine
+them: an access is denied when both bits for its direction are set.
+
+### TCG behaviour
+
+Notes from the drafts, with the stage that implements them:
+
+- Methods execute on IF-SEND. The response is queued per ComID and returned
+  by the next IF-RECV, so the effects of a method travel with its IF-SEND
+  (stage 2).
+- An IF-RECV whose allocation length is smaller than the queued response
+  returns a ComPacket with OutstandingData and MinTransfer set and no
+  payload; with nothing queued, it returns an empty ComPacket (*Core Spec*
+  §3.3.10; stage 2b).
+- Level 0 Discovery is built from the profile and the current state and
+  truncated to the allocation length (*Core Spec* §3.3.6.2). An IF-SEND to
+  ComID 0x0001 is discarded (§3.3.6.1). Stage 1.
+- Security protocol 0x02 carries ComID management, TPER_RESET and Block SID.
+  TPER_RESET is a programmatic reset handled entirely inside the core, and
+  through LockOnReset it may produce effects (stage 2).
+- Sessions first support StartSession and SyncSession, Authenticate, Get,
+  Set, Next, Activate, Revert, RevertSP, Random and EndOfSession.
+  Transactions and session timeouts wait until Pyrite requires them
+  (stage 2).
+- Revert and other data removal compute the LBA extents to remove and emit
+  Erase effects. Without media encryption, this is what makes data
+  unrecoverable (stage 3 and later).
+
+In stage 1, everything except Level 0 Discovery is rejected. A TPer without
+dynamic ComID allocation may report "Other Invalid Command Parameter" for
+inactive ComIDs (*Core Spec* §3.3.3.2, §3.3.3.3); ComID management and its
+states follow in stage 2a.
+
+### Concurrency
+
+One mutex guards all state, and the core starts no goroutines. Each
+command runs to completion under the lock, matching the assumption that a
+storage device processes one IF-SEND or IF-RECV at a time (*SIIS* §4.7.1).
+
+### Interface constants
+
+The protocol IDs (*Core Spec* Table 25) and reserved ComIDs (Table 26) live
+in go-tcg-storage's host packages: `drive.SecurityProtocol` in `pkg/drive`
+and `core.ComIDDiscoveryL0` in `pkg/core`. The core must not import either,
+because `pkg/drive` contains OS-specific drivers and `pkg/core` is host
+logic. Until go-tcg-storage offers these constants in a leaf package, the
+core declares the few it needs, with spec citations.
+
+## Profiles
+
+In the drafts, a profile describes a drive's personality. `tper-setup`
+provisions a state directory from a built-in or file-based profile and
+generates the MSID and PSID, and the profile also lists the enforcement
+features the handshake requires.
+
+Here the profile starts as a Go type and grows with the stages:
+
+- Stage 1: `tper.Profile` holds what Level 0 Discovery needs: the base
+  ComID and number of ComIDs (*Pyrite SSC* Table 6) and the supported data
+  removal mechanisms (*Pyrite SSC* Table 8). The default profile is Pyrite
+  SSC 2.01 with base ComID 0x1000, the first non-reserved ComID (*Core
+  Spec* Table 26), one ComID, and Overwrite Data Erase, which matches a
+  front end that erases by writing zeroes.
+- Validation enforces the profile-related SHALLs of the SSC: at least one
+  ComID (*Pyrite SSC* Table 6), Overwrite Data Erase or Block Erase
+  supported, and Crypto Erase not set (§3.1.1.5.2).
+- Later stages add the MSID, shadow MBR support, ranges and authorities.
+  Profile files, built-in profiles, `tper-setup` and the handshake
+  requirements come with persistence.
+
+## Socket protocol
+
+Stage 3 implements the protocol of `nvme-tper.rst`. What stays:
+
+- A 16-byte little-endian header (type, flags, id, size) and a single
+  outstanding request. A reply carries the request's id and the REPLY
+  flag; events carry the id and the EVENT flag and precede the reply.
+- The requests HELLO, IF_SEND, IF_RECV, RESET and MBR_READ; the events
+  SNAPSHOT, RANGE_UPDATE, MBR_UPDATE and ERASE; the status codes SUCCESS,
+  PROTOCOL_ERROR, UNSUPPORTED, INVALID, INCOMPATIBLE and INTERNAL_ERROR.
+- Version negotiation in HELLO, the feature bits RANGES, MBR_SHADOW, ERASE
+  and RESET_EVENTS, the erase mechanisms ZERO and DEALLOCATE, and
+  generation numbers that increase with every event.
+- Reset types as in *Core Spec* Table 128: Power Cycle 0, Hardware 1,
+  HotPlug 2.
+
+What changes:
+
+- The message types and codec are a shared definition in go-tcg-storage,
+  so the server here and the socket drive there use the same code. The
+  normative description moves into that package's documentation, and later
+  into QEMU's interop documentation.
+- QEMU is one front end among three. The stand-in and go-tcg-storage's
+  socket drive speak the same protocol; a front end without media has
+  nothing to enforce (see [open questions](#open-questions)).
+- Everything inside QEMU is out of scope: the NVMe command handling, the
+  range cache and access checks, the migration blocker and qtest.
+
+The server follows the drafts: it listens on a UNIX socket, serves one
+client at a time, and expects HELLO first. It answers HELLO with a SNAPSHOT
+event and the reply, handles requests strictly in order, and keeps the
+state when the client disconnects; restarting the process is a power
+cycle. It logs every request and reply with type, id, status and duration.
+
+The QEMU stand-in plays QEMU's part when trying the emulator. It connects,
+sends HELLO with QEMU's feature set, sends a TCG command as IF_SEND and
+IF_RECV, applies the events to a range cache as QEMU would, and prints the
+locking state and the reply.
+
+## Persistence and provisioning
+
+Not planned in detail yet. From the drafts:
+
+- The emulator keeps a state directory with the TPer state, the MBR table
+  as a sparse file, and the profile it was provisioned from, and locks it
+  against a second emulator.
+- Per request: apply in memory, write a temporary file, sync, rename, then
+  send the events and the reply.
+- `tper-setup` generates MSID and PSID, prints them like a drive label, and
+  refuses to overwrite a state directory without `--force`.
+
+Only the emulator persists; the in-process simulator stays in memory. The
+constraint for the stages before: TPer state stays plain data that can be
+serialised, and MSID and PSID generation uses injected randomness.
+
+## Resets
+
+- The reset types are those of *Core Spec* Table 128: Power Cycle 0,
+  Hardware 1, HotPlug 2.
+- TPER_RESET, the programmatic reset, arrives on security protocol 0x02,
+  ComID 0x0004 (*Pyrite SSC* §3.2.3, Table 11) and stays inside the core.
+- Mapping interface events to reset types is a front end's job. For NVMe
+  with one port, *SIIS* §6.2, Table 20 maps main power loss and PCIe cold
+  reset to Power Cycle; PCIe warm reset and NVM subsystem reset to Hardware
+  Reset; controller reset, function level reset and PCIe hot reset to no
+  TCG reset. That answers the drafts' open question about controller resets.
+- In-process tests trigger resets through `pkg/simulator` once LockOnReset
+  exists.
+
+## Testing
+
+| Layer | Tool | What it covers | Stage |
+| --- | --- | --- | --- |
+| Core | unit tests, fuzzing | Interface layer, method semantics, access control, effects | 1 |
+| In-process | go-tcg-storage's host API through `pkg/simulator`, in both repositories | Real host flows without a VM | 1 |
+| Socket | QEMU stand-in, go-tcg-storage's socket drive, codec fuzzing | Ordering, events, handshake | 3 |
+| Guest | QEMU with nvme-cli, sedutil-cli and go-tcg-storage's tools | The full stack | later |
+| Reference | TCG test case specifications, independent test suites | Conformance | later |
+
+## From the drafts' milestones to the stages
+
+| Milestone in the drafts | Here |
+| --- | --- |
+| 1 Protocol skeleton | Stage 3; the QEMU parts are out of scope. |
+| 2 Level 0 Discovery | Stage 1. |
+| 3 Sessions and Admin SP | Stage 2a–2d; persistence later. |
+| 4 Locking SP and Global range | Stage 2e for the TCG side, stage 3 for the events. |
+| 5 Shadow MBR | Stage 2g for the TCG side, MBR_READ later. |
+| 6 Resets, erase, fail closed | Stage 2 and 3 for resets; erase and fail closed later. |
+| 7 Test harness | Stage 1 for go-tcg-storage's test helper, stage 3 for the socket drive. |
+| 8 Opal 2.x | Later. |
+
+## Decisions
+
+Settled, from the drafts' list of decisions and items to verify:
+
+- The emulator lives in this repository and its wire definitions live in
+  go-tcg-storage. Moving the core into go-tcg-storage stays possible.
+- Reset types match *Core Spec* Table 128, and *SIIS* §6.2 defines the
+  NVMe reset mapping.
+- Pyrite's Level 0 descriptors are TPer (0x0001), Locking (0x0002, version
+  0x2), Pyrite SSC V2.00 (0x0303, length 0x10) and Supported Data Removal
+  Mechanism (0x0404, length 0x20) (*Pyrite SSC* Tables 4–7).
+- Pyrite makes the Block SID Authentication and PSID feature sets (§2.10)
+  and the DataStore table (§4.3.7.1) mandatory; MBR shadowing is optional
+  (§2.9).
+
+### Open questions
+
+- How a front end without media, such as the socket drive, negotiates
+  features with a strict profile (stage 3).
+- Whether the QEMU stand-in builds its commands with go-tcg-storage's host
+  packages, which the dependency rules allow only in tests today, or
+  replays raw payloads (stage 3).
+- Moving the protocol IDs and reserved ComIDs into a go-tcg-storage leaf
+  package.
+- The shadow MBR's minimum size in Pyrite, and the status for writes into
+  the shadow region (stage 2g and later).
+- How Format NVM and Sanitize interact with locked ranges (*SIIS* §6.7.3,
+  §6.7.4), for the QEMU front end.
+- The questions that only concern QEMU stay with that work: the property
+  name, reads that straddle the shadow region, migration, and namespace
+  scope.

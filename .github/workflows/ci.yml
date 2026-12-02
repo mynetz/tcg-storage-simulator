@@ -1,0 +1,43 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    name: Verify
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - uses: arduino/setup-task@v3
+
+      - name: go mod tidy (check)
+        run: task tidy-check
+
+      - name: gofmt (check)
+        run: task fmt-check
+
+      - name: go vet
+        run: task vet
+
+      - name: golangci-lint
+        uses: golangci/golangci-lint-action@v9
+        with:
+          version: v2.15
+
+      - name: go test -race
+        run: task test-race
+
+      - name: coverage
+        run: task cover
