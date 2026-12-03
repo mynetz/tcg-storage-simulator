@@ -46,10 +46,11 @@ var (
 
 // TestPayloadTokens checks which tokens the TPer takes: Empty atoms are
 // dropped, and tokens that it cannot decode or does not support make it
-// discard the payload.
+// discard the payload. Without transactions, the transaction control
+// tokens are among them.
 //
-// Ref: Core Spec §3.2.2.3.1.5; §3.2.2.4.1; Pyrite SSC v2.01 §3.3.4.1.1,
-// Table 13; §3.3.4.1.3.
+// Ref: Core Spec §3.2.2.3.1.5; §3.2.2.4.1 items 4 and 6; Pyrite SSC v2.01
+// §3.3.4.1.1, Table 13; §3.3.4.1.3.
 func TestPayloadTokens(t *testing.T) {
 	toks, ok := payloadTokens(unhex(t, "FF F8 FF 01 FF"))
 	want := []stream.RawToken{{Offset: 1, Value: stream.Call}, {Offset: 3, Value: uint64(1)}}
@@ -63,6 +64,8 @@ func TestPayloadTokens(t *testing.T) {
 		"reserved token":          "F4",
 		"truncated atom":          "82 01",
 		"medium atom of length 0": "C0 00",
+		"Start Transaction":       "FB 00",
+		"End Transaction":         "FC 00",
 	} {
 		if _, ok := payloadTokens(unhex(t, data)); ok {
 			t.Errorf("payloadTokens(%s) took the %s", data, name)
@@ -164,7 +167,6 @@ func TestParseCallParams(t *testing.T) {
 		"End of Data":            "F9",
 		"Call":                   "F8",
 		"End of Session":         "FA",
-		"Start Transaction":      "FB 00",
 		"End Name without name":  "F3",
 		"list as name":           "F2 F0 F1 01 F3",
 		"name without value":     "F2 00 F3",

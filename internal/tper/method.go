@@ -62,8 +62,11 @@ var (
 // false if the data holds a token that the TPer cannot decode or does not
 // support. Pyrite requires the atoms only with the S bit clear, so signed
 // integers and the parts of continued byte sequences are unsupported.
-// Either is a streaming protocol violation, upon which the TPer discards
-// the payload (Pyrite SSC §3.3.4.1.3).
+// Transaction control tokens are invalid, because the TPer does not
+// support transactions and omits MaxTransactionLimit from its properties
+// (Core Spec §3.2.2.4.1 item 4; see tperProperties). Each is a streaming
+// protocol violation, upon which the TPer discards the payload (Pyrite SSC
+// §3.3.4.1.3).
 //
 // A token cannot exceed the TPer's MaxIndTokenSize, because the payload of
 // a SubPacket in a ComPacket no larger than the TPer's buffer cannot.
@@ -85,8 +88,11 @@ func payloadTokens(data []byte) ([]stream.RawToken, bool) {
 				return nil, false
 			}
 		case stream.TokenType:
-			if v == stream.EmptyAtom {
+			switch v {
+			case stream.EmptyAtom:
 				continue
+			case stream.StartTransaction, stream.EndTransaction:
+				return nil, false
 			}
 		}
 		out = append(out, tok)

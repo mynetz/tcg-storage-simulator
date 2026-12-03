@@ -47,7 +47,11 @@ func New(p Profile) (*TPer, error) {
 	if err := p.validate(); err != nil {
 		return nil, err
 	}
-	return &TPer{profile: p, comIDs: make([]comIDState, p.NumComIDs)}, nil
+	t := &TPer{profile: p, comIDs: make([]comIDState, p.NumComIDs)}
+	for i := range t.comIDs {
+		t.comIDs[i] = newComIDState()
+	}
+	return t, nil
 }
 
 // Protocols returns the security protocols the core implements, in
@@ -99,10 +103,11 @@ func (t *TPer) IFSend(proto uint8, comID uint16, data []byte) error {
 		if comID == comIDLevel0Discovery {
 			return nil
 		}
-		if _, ok := t.staticComID(comID); !ok {
+		st, ok := t.staticComID(comID)
+		if !ok {
 			return unsupportedComID(comID)
 		}
-		return t.comPacketSend(comID, data)
+		return t.comPacketSend(comID, st, data)
 	case ProtocolTPer:
 		if comID == comIDTPerReset {
 			return t.tperReset()
@@ -145,10 +150,11 @@ func (t *TPer) IFRecv(proto uint8, comID uint16, allocLen uint32) ([]byte, error
 			resp, err = t.level0()
 			break
 		}
-		if _, ok := t.staticComID(comID); !ok {
+		st, ok := t.staticComID(comID)
+		if !ok {
 			return nil, unsupportedComID(comID)
 		}
-		resp, err = t.comPacketRecv(comID)
+		resp, err = t.comPacketRecv(comID, st, allocLen)
 	case ProtocolTPer:
 		st, ok := t.staticComID(comID)
 		if !ok {

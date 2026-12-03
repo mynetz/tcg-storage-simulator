@@ -9,7 +9,8 @@ import (
 // comIDState is the state that the TPer keeps for a statically allocated
 // ComID.
 //
-// Ref: Core Spec §3.3.4.7 "Communication Layer Commands".
+// Ref: Core Spec §3.3.4.7 "Communication Layer Commands"; §3.3.10.4
+// "State Transition Diagram"; §5.2.2.4.1.
 type comIDState struct {
 	// response is the encoded response to the latest HANDLE_COMID_REQUEST
 	// on the ComID, which GET_COMID_RESPONSE returns, or nil if there is
@@ -18,6 +19,24 @@ type comIDState struct {
 	// clearOnRead marks a response that is cleared once the host has
 	// retrieved it entirely, as the response to STACK_RESET is.
 	clearOnRead bool
+	// pending is the response ComPacket on security protocol 0x01 that
+	// the host has not retrieved yet, or nil. The synchronous protocol of
+	// the ComID awaits an IF-RECV while there is one, and an IF-SEND
+	// otherwise.
+	pending []byte
+	// host holds the host's communication properties on the ComID.
+	host hostProperties
+}
+
+// newComIDState returns the state of a statically allocated ComID after
+// a power cycle.
+//
+// Returns a state without responses, whose synchronous protocol awaits
+// an IF-SEND and which assumes the initial host properties.
+//
+// Ref: Core Spec §3.3.10.6 S0:S1; §5.2.2.4.4.
+func newComIDState() comIDState {
+	return comIDState{host: initialHostProperties()}
 }
 
 // staticComID returns the state of a statically allocated ComID.

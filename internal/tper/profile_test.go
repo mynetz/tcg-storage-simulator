@@ -55,6 +55,8 @@ func TestProfileValidate(t *testing.T) {
 		},
 		{name: "buffer of 64 KiB", p: with(func(p *Profile) { p.MaxComPacketSize = 64 << 10 }), valid: true},
 		{name: "buffer below 2048 bytes", p: with(func(p *Profile) { p.MaxComPacketSize = 2047 })},
+		{name: "responses up to 2048 bytes", p: with(func(p *Profile) { p.MaxResponseComPacketSize = 2048 }), valid: true},
+		{name: "responses below 2048 bytes", p: with(func(p *Profile) { p.MaxResponseComPacketSize = 2047 })},
 		{
 			name: "crypto erase",
 			p: with(func(p *Profile) {
