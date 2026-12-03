@@ -140,6 +140,53 @@ func TestStackReset(t *testing.T) {
 	}
 }
 
+// TestStackResetSyncStack resets the synchronous protocol stack of a
+// ComID that has a pending response and HostProperties set: the response
+// is gone, the ComID takes an IF-SEND again, and the HostProperties are
+// back at the initial assumptions. The request goes to the base ComID and
+// resets the second one, which it names; a failed reset changes nothing.
+//
+// Ref: Core Spec §3.3.4.7.5 items 4, 6 and 7, Table 36; §3.3.10.6
+// S3:S1 b; §5.2.2.4.5.
+func TestStackResetSyncStack(t *testing.T) {
+	p := Pyrite()
+	p.NumComIDs = 2
+	tp, err := New(p)
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	hostComPacketSize := func(comID uint16) uint64 {
+		t.Helper()
+		_, host := responseProperties(t, exchange(t, tp, comID, propertiesCall(hostPropertiesParam(""))))
+		return host["MaxComPacketSize"]
+	}
+	call := propertiesCall(hostPropertiesParam(hexProperty("MaxComPacketSize", 4096)))
+	for _, comID := range []uint16{0x1000, 0x1001} {
+		exchange(t, tp, comID, call)
+	}
+	pending := comPacketOf(0x1001, 0, packetOf(0, 0, subPacketOf(0, unhex(t, call))))
+	if err := tp.IFSend(ProtocolTCG, 0x1001, pending); err != nil {
+		t.Fatalf("IFSend(0x01, 0x1001): %v", err)
+	}
+
+	send(t, tp, 0x1000, request(0x1001, 0x0001, 2))
+	if err := tp.IFSend(ProtocolTCG, 0x1001, pending); !errors.Is(err, ErrSyncProtocolViolation) {
+		t.Errorf("IF-SEND after a failed STACK_RESET = %v, want %v", err, ErrSyncProtocolViolation)
+	}
+
+	send(t, tp, 0x1000, request(0x1001, 0x0000, 2))
+	empty := []byte{0, 0, 0, 0, 0x10, 0x01, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0}
+	if got, err := tp.IFRecv(ProtocolTCG, 0x1001, 2048); err != nil || !bytes.Equal(got, empty) {
+		t.Errorf("IF-RECV after STACK_RESET = % x, %v; want % x", got, err, empty)
+	}
+	if got := hostComPacketSize(0x1001); got != 2048 {
+		t.Errorf("MaxComPacketSize of the reset ComID = %d, want 2048", got)
+	}
+	if got := hostComPacketSize(0x1000); got != 4096 {
+		t.Errorf("MaxComPacketSize of the other ComID = %d, want 4096", got)
+	}
+}
+
 // TestStackResetFailure resets the stack of an Extended ComID that is not
 // active, which fails.
 //
