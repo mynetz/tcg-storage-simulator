@@ -1,6 +1,6 @@
 github.com/dswarbrick/smart v0.0.0-20230625164221-6fe037e2b05f h1:ma4Mjvr6TZgnXBOxvJz9wLb7tyhyZjIlmJEH1VjYmco=
 github.com/dswarbrick/smart v0.0.0-20230625164221-6fe037e2b05f/go.mod h1:KtomanZLCIyvU1AoVYIGAhxSlSJNxF1A3u+1bt7pCpI=
-github.com/mynetz/go-tcg-storage v0.0.0-20261202212424-6fd1a8e1cba6 h1:KZ1Sa1K7Hm9XAmUePUSgh9lVENtZ0PtVRpjJDBC6OwE=
-github.com/mynetz/go-tcg-storage v0.0.0-20261202212424-6fd1a8e1cba6/go.mod h1:KUC9rSq6c/cRWdjrUCAuyJaIXjWQlWvpJGdkTfkPfns=
+github.com/mynetz/go-tcg-storage v0.0.0-20261203095615-aef9c6d34de9 h1:q76BiBPRZt8IMywzhnS35exgSjkJctdapdBzggZSrSk=
+github.com/mynetz/go-tcg-storage v0.0.0-20261203095615-aef9c6d34de9/go.mod h1:931J8eNQBCy62riNxR4uB7+Nr1XLATCUxrF9zf7+sPk=
 golang.org/x/sys v0.49.0 h1:XbzkgYJHdqh/8m2Uu0W/dQv8nktxx4BFHp1M0gROTXA=
 golang.org/x/sys v0.49.0/go.mod h1:hNLxWAXmnKAxqDtdwIYC4bM9oQPEecfsnNMuSxOs3og=
