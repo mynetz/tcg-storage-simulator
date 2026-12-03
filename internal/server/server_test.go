@@ -333,8 +333,8 @@ func TestCommandFailures(t *testing.T) {
 		{name: "TPER_RESET", typ: tpersock.TypeIFSend, p: ifSend(0x02, 0x0004, 1), want: tpersock.StatusInvalid},
 		// A HANDLE_COMID_REQUEST is at least 8 bytes long.
 		{name: "HANDLE_COMID_REQUEST cut short", typ: tpersock.TypeIFSend, p: ifSend(0x02, 0x1000, 4), want: tpersock.StatusInvalid},
-		{name: "IF_SEND inactive ComID", typ: tpersock.TypeIFSend, p: ifSend(0x01, 0x1000, 1), want: tpersock.StatusInvalid},
-		{name: "IF_RECV inactive ComID", typ: tpersock.TypeIFRecv, p: ifRecv(0x01, 0x1000, 512), want: tpersock.StatusInvalid},
+		{name: "IF_SEND inactive ComID", typ: tpersock.TypeIFSend, p: ifSend(0x01, 0x1001, 1), want: tpersock.StatusInvalid},
+		{name: "IF_RECV inactive ComID", typ: tpersock.TypeIFRecv, p: ifRecv(0x01, 0x1001, 512), want: tpersock.StatusInvalid},
 		{name: "IF_SEND beyond the maximum transfer", typ: tpersock.TypeIFSend, p: ifSend(0x01, 0x0001, 1025), want: tpersock.StatusInvalid},
 		{name: "IF_RECV beyond the maximum transfer", typ: tpersock.TypeIFRecv, p: ifRecv(0x01, 0x0001, 1025), want: tpersock.StatusInvalid},
 		{name: "IF_SEND malformed", typ: tpersock.TypeIFSend, p: raw(badLength), want: tpersock.StatusProtocolError},

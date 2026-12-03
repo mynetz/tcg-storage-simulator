@@ -10,7 +10,8 @@ import (
 // TestProfileValidate checks profiles against the rules of Pyrite SSC
 // 2.01.
 //
-// Ref: Pyrite SSC v2.01 §3.1.1.4, Table 6; §3.1.1.5.2; §3.3.3, Table 12.
+// Ref: Pyrite SSC v2.01 §3.1.1.4, Table 6; §3.1.1.5.2; §3.3.3, Table 12;
+// §4.1.1.1, Table 15.
 func TestProfileValidate(t *testing.T) {
 	// with returns the default profile changed by edit.
 	with := func(edit func(*Profile)) Profile {
@@ -52,6 +53,8 @@ func TestProfileValidate(t *testing.T) {
 			name: "neither overwrite nor block erase",
 			p:    with(func(p *Profile) { p.DataRemovalMechanisms = feature.DataRemovalUnmap }),
 		},
+		{name: "buffer of 64 KiB", p: with(func(p *Profile) { p.MaxComPacketSize = 64 << 10 }), valid: true},
+		{name: "buffer below 2048 bytes", p: with(func(p *Profile) { p.MaxComPacketSize = 2047 })},
 		{
 			name: "crypto erase",
 			p: with(func(p *Profile) {

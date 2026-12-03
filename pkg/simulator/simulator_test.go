@@ -81,7 +81,7 @@ func TestRejectedCommands(t *testing.T) {
 		{name: "GET_COMID", proto: drive.SecurityProtocolTCGTPer, sps: 0x0000},
 		{name: "TPER_RESET", proto: drive.SecurityProtocolTCGTPer, sps: 0x0004},
 		{name: "protocol 0x03", proto: 0x03, sps: 0x1000},
-		{name: "inactive ComID", proto: drive.SecurityProtocolTCGManagement, sps: 0x1000},
+		{name: "inactive ComID", proto: drive.SecurityProtocolTCGManagement, sps: 0x1001},
 		{name: "negative protocol", proto: -1, sps: 0x0001},
 		{name: "protocol above 0xFF", proto: 0x101, sps: 0x0001},
 	}
