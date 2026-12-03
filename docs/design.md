@@ -469,6 +469,11 @@ Settled for this repository:
   the shadow region (stage 2g and later).
 - How Format NVM and Sanitize interact with locked ranges (*SIIS* §6.7.3,
   §6.7.4), for the QEMU front end.
+- Who pads responses that are shorter than the allocation length behind
+  QEMU. The core returns them unpadded and the front ends pad, but the
+  QEMU draft leaves the rest of the host buffer as it is, while
+  GET_COMID_RESPONSE requires zeros up to the transfer length (*Core
+  Spec* §3.3.4.7.2) (stage 3).
 - The questions that only concern QEMU stay with that work: the property
   name, reads that straddle the shadow region, migration, and namespace
   scope.
