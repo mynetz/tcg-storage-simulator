@@ -55,6 +55,15 @@ expect_log() { # after-line pattern what
 # that carries 16 bytes, a response header and a status.
 stack_reset='type=IF_RECV id=[0-9]+ status=SUCCESS protocol=0x02 comid=0x1000 alloc_length=[0-9]+ length=16 '
 
+# properties_2048 and properties_1mib match the log line of the response
+# to Properties on the base ComID with the HostProperties that
+# go-tcg-storage offers for a buffer of 2048 bytes and of 1 MiB: the TPer
+# properties of the default profile and the host's values, which the TPer
+# takes as offered. They carry 404 and 412 bytes, which no other
+# ComPacket on that ComID does.
+properties_2048='type=IF_RECV id=[0-9]+ status=SUCCESS protocol=0x01 comid=0x1000 alloc_length=[0-9]+ length=404 '
+properties_1mib='type=IF_RECV id=[0-9]+ status=SUCCESS protocol=0x01 comid=0x1000 alloc_length=[0-9]+ length=412 '
+
 # Build tper-emu and the tools.
 "$GO" build -o "$work/" ./cmd/tper-emu
 dir=$("$GO" list -m -f '{{.Dir}}' "$module")
@@ -86,9 +95,11 @@ grep -Eq 'TPer emulator +Socket +Pyrite 2 +l *$' "$work/tcgdiskstat.out" ||
 
 # tcgsdiag lists the security protocols every SSC requires and shows the
 # Level 0 Discovery of the default profile. The drive has no dynamic
-# ComIDs, so tcgsdiag cannot allocate one and uses the base ComID, whose
-# stack it resets before its control session. Its later checks need the
-# steps after 2a and fail until then; it reports them and exits with 0.
+# ComIDs, so tcgsdiag cannot allocate one and uses the base ComID. On it,
+# tcgsdiag resets the stack and opens a control session, which reports
+# the TPer's MaxComPacketSize, with every combination of options it
+# probes. Its checks after the control session need the steps after 2b
+# and fail until then; it reports them and exits with 0.
 echo ">> tcgsdiag $sock"
 before=$(log_lines)
 "$work/tcgsdiag" "$sock" >"$work/tcgsdiag.out" 2>&1 ||
@@ -102,18 +113,28 @@ for want in \
 	'LockingSupported: (bool) true' \
 	'SupportedMechanisms: (feature.DataRemovalMechanism) 1' \
 	'Unable to auto-allocate ComID: operation is not supported' \
-	'Creating control session with ComID 0x00001000'; do
+	'Creating control session with ComID 0x00001000' \
+	'TPer MaxComPacketSize: 2048'; do
 	grep -Fq "$want" "$work/tcgsdiag.out" || fail "tcgsdiag does not report \"$want\""
 done
+for unwanted in 'Querying TPer MaxComPacketSize failed' 'NewControlSession failed'; do
+	! grep -Fq "$unwanted" "$work/tcgsdiag.out" || fail "tcgsdiag reports \"$unwanted\""
+done
 expect_log "$before" "$stack_reset" "tcgsdiag did not reset the stack of the base ComID"
+expect_log "$before" "$properties_2048" "tcgsdiag did not receive the response to Properties for a buffer of 2048 bytes"
+expect_log "$before" "$properties_1mib" "tcgsdiag did not receive the response to Properties for a buffer of 1 MiB"
 
-# sedlockctl falls back to the base ComID as well and resets its stack
-# before its control session, which fails until step 2b.
+# sedlockctl falls back to the base ComID as well, resets its stack and
+# opens its control session. The session on the Admin SP that it opens
+# next needs step 2c.
 echo ">> sedlockctl $sock list"
 before=$(log_lines)
 PASS=gate "$work/sedlockctl" "$sock" list >"$work/sedlockctl.out" 2>&1 || true
 cat "$work/sedlockctl.out"
+! grep -Fq 'failed to create control session' "$work/sedlockctl.out" ||
+	fail "sedlockctl could not open its control session"
 expect_log "$before" "$stack_reset" "sedlockctl did not reset the stack of the base ComID"
+expect_log "$before" "$properties_1mib" "sedlockctl did not receive the response to Properties"
 
 # tper-emu stops on SIGTERM with status 0 and removes its socket.
 kill "$emu"
