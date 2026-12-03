@@ -101,10 +101,22 @@ Table 25 reserves for TCG (0x03 to 0x06), a protocol list can join HELLO
 in a minor version of the protocol.
 
 The core reports commands it rejects at the interface level as typed
-errors, and each front end maps them to its interface. `pkg/simulator`
-returns `drive.ErrNotSupported`, as go-tcg-storage's drivers do when a real
-drive rejects a command with "Invalid Field in Command". The socket server
-answers `UNSUPPORTED` or `INVALID`. Any other failure is an internal error.
+errors, one for each TPer Error ID of *SIIS*: Invalid Security Protocol ID
+parameter, Invalid Transfer Length parameter on IF-SEND, Other Invalid
+Command Parameter and Synchronous Protocol Violation. Each front end maps
+them as *SIIS* defines for its interface (Tables 14, 18, 19, 25, 33, 37
+and 44), which is why the core needs to know nothing about the interface.
+Interfaces differ in which errors they tell apart: NVMe reports the first
+three as Invalid Field in Command and the last as Command Sequence Error,
+NVDIMM-N tells all four apart, and e•MMC none.
+
+`pkg/simulator` returns `drive.ErrNotSupported` for the first three, as
+go-tcg-storage's drivers do when a real drive rejects a command with
+"Invalid Field in Command", and the core's error for a Synchronous
+Protocol Violation, as its NVMe driver returns an error of its own for a
+Command Sequence Error. The socket server answers each with a status of
+its own, so that every front end behind the socket can map them. Any
+other failure is an internal error.
 
 ## TPer core
 
