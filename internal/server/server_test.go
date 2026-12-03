@@ -17,6 +17,7 @@ import (
 
 	"github.com/mynetz/tcg-storage-simulator/internal/tper"
 	"github.com/open-source-firmware/go-tcg-storage/pkg/core/feature"
+	"github.com/open-source-firmware/go-tcg-storage/pkg/core/packet"
 	"github.com/open-source-firmware/go-tcg-storage/pkg/drive/tpersock"
 )
 
@@ -319,6 +320,7 @@ func TestCommandFailures(t *testing.T) {
 		t.Fatalf("MarshalBinary: %v", err)
 	}
 	badLength[8] = 2
+	properties := tpersock.IFSend{Protocol: 0x01, SPSP: 0x1000, Data: propertiesComPacket(t)}
 	tests := []struct {
 		name string
 		typ  tpersock.Type
@@ -332,7 +334,11 @@ func TestCommandFailures(t *testing.T) {
 		// TPER_RESET is disabled in the factory state.
 		{name: "TPER_RESET", typ: tpersock.TypeIFSend, p: ifSend(0x02, 0x0004, 1), want: tpersock.StatusInvalid},
 		// A HANDLE_COMID_REQUEST is at least 8 bytes long.
-		{name: "HANDLE_COMID_REQUEST cut short", typ: tpersock.TypeIFSend, p: ifSend(0x02, 0x1000, 4), want: tpersock.StatusInvalid},
+		{name: "HANDLE_COMID_REQUEST cut short", typ: tpersock.TypeIFSend, p: ifSend(0x02, 0x1000, 4), want: tpersock.StatusInvalidTransferLength},
+		// An IF-SEND while the response to Properties is pending violates
+		// the synchronous protocol.
+		{name: "Properties", typ: tpersock.TypeIFSend, p: properties, want: tpersock.StatusSuccess},
+		{name: "IF_SEND with a response pending", typ: tpersock.TypeIFSend, p: properties, want: tpersock.StatusSyncViolation},
 		{name: "IF_SEND inactive ComID", typ: tpersock.TypeIFSend, p: ifSend(0x01, 0x1001, 1), want: tpersock.StatusInvalid},
 		{name: "IF_RECV inactive ComID", typ: tpersock.TypeIFRecv, p: ifRecv(0x01, 0x1001, 512), want: tpersock.StatusInvalid},
 		{name: "IF_SEND beyond the maximum transfer", typ: tpersock.TypeIFSend, p: ifSend(0x01, 0x0001, 1025), want: tpersock.StatusInvalid},
@@ -364,6 +370,33 @@ func TestCommandFailures(t *testing.T) {
 			}
 		})
 	}
+}
+
+// propertiesComPacket returns a ComPacket for the control session of the
+// base ComID that holds a Properties call without parameters, written
+// from Core Spec §3.2.4.2 and Table 241.
+func propertiesComPacket(t *testing.T) []byte {
+	t.Helper()
+	call := []byte{
+		0xF8,                                                 // Call
+		0xA8, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xFF, // SMUID
+		0xA8, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xFF, 0x01, // Properties
+		0xF0, 0xF1, // no parameters
+		0xF9, 0xF0, 0x00, 0x00, 0x00, 0xF1, // End of Data, status list
+	}
+	sub, err := packet.SubPacket{Kind: packet.KindData, Data: call}.MarshalBinary()
+	if err != nil {
+		t.Fatalf("MarshalBinary: %v", err)
+	}
+	pkt, err := packet.Packet{Payload: sub}.MarshalBinary()
+	if err != nil {
+		t.Fatalf("MarshalBinary: %v", err)
+	}
+	b, err := packet.ComPacket{ComID: 0x1000, Payload: pkt}.MarshalBinary()
+	if err != nil {
+		t.Fatalf("MarshalBinary: %v", err)
+	}
+	return b
 }
 
 // failureReplyBytes returns the encoded failure reply of a request type.

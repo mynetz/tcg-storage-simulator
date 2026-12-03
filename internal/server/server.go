@@ -210,7 +210,8 @@ func (c *conn) handle(req tpersock.Header, payload []byte) error {
 // Error when the server failed.
 func logLevel(s tpersock.Status) slog.Level {
 	switch s {
-	case tpersock.StatusSuccess, tpersock.StatusUnsupported, tpersock.StatusInvalid:
+	case tpersock.StatusSuccess, tpersock.StatusUnsupported, tpersock.StatusInvalid,
+		tpersock.StatusInvalidTransferLength, tpersock.StatusSyncViolation:
 		return slog.LevelInfo
 	case tpersock.StatusInternalError:
 		return slog.LevelError
@@ -407,21 +408,31 @@ func (c *conn) ifRecv(payload []byte) answer {
 //   - err: the error of the core.
 //   - attrs: describe the request in its log record.
 //
-// Returns a failure with UNSUPPORTED for a security protocol the core does
-// not implement; INVALID for a ComID it does not serve, a transfer length
-// the command does not allow, or another invalid command parameter; and
-// INTERNAL_ERROR for any other error. An NVMe front end completes
-// UNSUPPORTED and INVALID with Invalid Field in Command, as a drive does
-// for commands it rejects at the interface level (SIIS v1.20 §6.5,
-// Table 25).
+// Returns a failure with the status of the TPer Error ID that the core's
+// error stands for: UNSUPPORTED for a security protocol the core does not
+// implement; INVALID for a ComID it does not serve or another invalid
+// command parameter; INVALID_TRANSFER_LENGTH for a transfer length the
+// command does not allow; SYNC_VIOLATION for a Synchronous Protocol
+// Violation; and INTERNAL_ERROR for any other error.
+//
+// Each TPer Error ID has a status of its own, because interfaces differ
+// in which of them they tell apart, and each front end reports them as
+// SIIS defines for its interface. An NVMe front end, for example,
+// completes all but SYNC_VIOLATION with Invalid Field in Command, and
+// SYNC_VIOLATION with Command Sequence Error.
+//
+// Ref: SIIS v1.20 Tables 14, 18, 19, 25, 33, 37 and 44.
 func coreFailure(err error, attrs []any) answer {
 	status := tpersock.StatusInternalError
 	switch {
 	case errors.Is(err, tper.ErrUnsupportedProtocol):
 		status = tpersock.StatusUnsupported
-	case errors.Is(err, tper.ErrUnsupportedComID), errors.Is(err, tper.ErrInvalidTransferLength),
-		errors.Is(err, tper.ErrInvalidCommandParameter):
+	case errors.Is(err, tper.ErrUnsupportedComID), errors.Is(err, tper.ErrInvalidCommandParameter):
 		status = tpersock.StatusInvalid
+	case errors.Is(err, tper.ErrInvalidTransferLength):
+		status = tpersock.StatusInvalidTransferLength
+	case errors.Is(err, tper.ErrSyncProtocolViolation):
+		status = tpersock.StatusSyncViolation
 	}
 	return failure(status, append(attrs, "error", err)...)
 }
