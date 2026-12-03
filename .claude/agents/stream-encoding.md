@@ -22,18 +22,25 @@ framing around the payload (ComPacket, Packet, SubPacket) belongs to the
   status codes; extend it when the simulator needs to build method
   responses.
 
-## Known gaps
+## State of the codec
 
-Found on upstream `main` (55fdf94). Fix them in the stage that needs them
-(see [docs/roadmap.md](../../docs/roadmap.md)):
+Step 2b fixed the gaps found on upstream `main` (55fdf94): `Decode`
+panicked on truncated atoms, rejected medium and long integer atoms and
+decoded signed atoms as unsigned, and `UInt` truncated values above 32
+bits. Now:
 
-- `Decode` panics on truncated atoms (index or slice out of range). It
-  must return an error instead, because the simulator decodes untrusted
-  host input — and so does the host, with drive responses.
-- Medium and long integer atoms are rejected; signed atoms decode as
-  unsigned.
-- `UInt` silently truncates values above 32 bits, and there is no signed
-  integer encoder.
+- `DecodeTokens` decodes a data stream into `RawToken`s: the offset, the
+  value (`TokenType`, `uint64`, `int64` or `[]byte`) and the continued flag
+  of every token, Empty atoms included. Malformed input is a
+  `*SyntaxError` with the offset. The TPer builds on it, because it must
+  tell which tokens its SSC supports and where they appear.
+- `Decode` builds the `List` of host code on `DecodeTokens`: signed
+  integers become `int`, Empty atoms are dropped, and continued byte
+  sequences are rejected, because hosts do not announce ContinuedTokens.
+- `UInt` encodes values above 32 bits in 8 bytes, as sedutil does.
+
+Still open, until a stage needs them: an encoder for signed integers, and
+integers beyond 64 bits, which the decoder rejects.
 
 ## Key spec anchors
 
@@ -141,9 +148,10 @@ Extend the existing API before inventing a new one:
 - `Decode` returns an error for every malformed input, never panics, and
   reports the byte offset of the problem.
 - Encoders cover every integer width and both signs.
-- If the TPer side needs information that `List` cannot carry
-  (signedness, atom width, byte offsets), add a token-level API and build
-  `Decode` on top of it, so `List` stays unchanged for host code.
+- The TPer side reads `RawToken`s, which carry what `List` cannot
+  (signedness, continued parts, byte offsets); `Decode` builds on them, so
+  `List` stays unchanged for host code. Extend `RawToken` rather than
+  adding a second decoder.
 
 ## Boundary with other agents
 

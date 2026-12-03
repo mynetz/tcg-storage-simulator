@@ -63,7 +63,9 @@ and a "pending" flag to fake the command pairing.
 4. **Fail like a real drive.** Map failures the way go-tcg-storage's
    drivers surface them from real hardware, e.g. `drive.ErrNotSupported`
    for an unsupported security protocol, so host error handling is
-   exercised realistically.
+   exercised realistically. The core's interface errors are the TPer
+   Error IDs of *SIIS*; each front end maps them as *SIIS* defines for its
+   interface, and the socket carries each in a status of its own.
 5. **Serialised access.** A command runs under the core's mutex from
    start to end; concurrent callers are safe but serialised.
 6. **No goroutines, files or sockets below the adapter.** Transport

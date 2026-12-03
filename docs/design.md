@@ -189,9 +189,12 @@ Notes from the drafts, with the stage that implements them:
   TPER_RESET is a programmatic reset handled entirely inside the core, and
   through LockOnReset it may produce effects (stage 2).
 - Sessions first support StartSession and SyncSession, Authenticate, Get,
-  Set, Next, Activate, Revert, RevertSP, Random and EndOfSession.
-  Transactions and session timeouts wait until Pyrite requires them
-  (stage 2).
+  Set, Next, Activate, Revert, RevertSP, Random and EndOfSession. Session
+  timeouts wait until Pyrite requires them. Pyrite requires transactions,
+  through a MaxTransactionLimit of at least 1 (*Pyrite SSC* Table 15).
+  They are [issue #10](https://github.com/mynetz/tcg-storage-simulator/issues/10);
+  until then, Properties omits MaxTransactionLimit, as *Core Spec*
+  §3.3.7.3.1 requires of a TPer without transactions.
 - Revert and other data removal compute the LBA extents to remove and emit
   Erase effects. Without media encryption, this is what makes data
   unrecoverable (stage 3 and later).
@@ -203,6 +206,25 @@ and STACK_RESET, whose responses GET_COMID_RESPONSE returns (*Core Spec*
 ([issue #5](https://github.com/mynetz/tcg-storage-simulator/issues/5)), so
 it rejects GET_COMID, and it reports "Other Invalid Command Parameter" for
 inactive and unsupported ComIDs, as *Pyrite SSC* §3.3.3 allows.
+
+Step 2b adds the control session of each statically allocated ComID. The
+communication layer runs the synchronous protocol (*Core Spec* §3.3.10)
+per ComID: an IF-SEND on security protocol 0x01 is processed before it
+completes, so a ComID either awaits an IF-SEND or holds a pending
+response for the next IF-RECV, and an IF-SEND to a ComID with a pending
+response is a Synchronous Protocol Violation. STACK_RESET drops the
+pending response and the host's properties (§3.3.4.7.5). The
+communication layer discards what it cannot resolve to the control
+session, such as Packets of other sessions, and hands the data of the
+control session to the Session Manager, which answers Properties and
+ignores the methods it does not recognize yet (§3.2.4.2). The parser of
+method calls sorts unexpected tokens as §3.2.2.4.2 does: in the header or
+status list the call is ignored, in the parameters it fails with
+INVALID_PARAMETER. Payloads with tokens that Pyrite does not require,
+signed integers and continued byte sequences, are discarded (*Pyrite SSC*
+§3.3.4.1), and so are payloads with transaction control tokens, which are
+invalid tokens while the TPer does not support transactions (*Core Spec*
+§3.2.2.4.1).
 
 ### Concurrency
 
@@ -234,9 +256,20 @@ Here the profile starts as a Go type and grows with the stages:
   SSC 2.01 with base ComID 0x1000, the first non-reserved ComID (*Core
   Spec* Table 26), one ComID, and Overwrite Data Erase, which matches a
   front end that erases by writing zeroes.
+- Step 2b: the size of the TPer's receive buffer, MaxComPacketSize, from
+  which the Properties method derives the TPer's communication
+  properties, and a limit for its responses, MaxResponseComPacketSize.
+  The default buffer is 2048 bytes, the minimum of *Pyrite SSC* Table 15,
+  which tests how hosts cope with a TPer that takes little at a time.
+  Responses have no limit by default, because the core builds them in
+  memory, so the TPer takes the host's properties as offered; Properties
+  reports that as 2^32 − 1, the most one IF-RECV transfers. A limit makes it lower
+  them to what the limit lets it send.
 - Validation enforces the profile-related SHALLs of the SSC: at least one
   ComID (*Pyrite SSC* Table 6), Overwrite Data Erase or Block Erase
-  supported, and Crypto Erase not set (§3.1.1.5.2).
+  supported, Crypto Erase not set (§3.1.1.5.2), and a receive buffer and
+  a response limit, unless there is none, of at least 2048 bytes
+  (Table 15).
 - Later stages add the MSID, shadow MBR support, ranges and authorities.
   Profile files, built-in profiles, `tper-setup` and the handshake
   requirements come with persistence.
@@ -272,6 +305,13 @@ What changes:
   the socket drive, has nothing to enforce: it announces no enforcement
   features, and the emulator accepts that until profiles carry
   requirements.
+- Two statuses join those of the draft in step 2b, SYNC_VIOLATION and
+  INVALID_TRANSFER_LENGTH, so that every TPer Error ID of *SIIS* that the
+  core reports has a status of its own and front ends of every interface
+  can map them (see [Front ends](#front-ends)). Checks that *SIIS*
+  defines for one interface only, such as the zero transfer lengths of
+  SCSI and ATA (§4.3.1.2, §5.3.1.1), belong to that interface's front
+  end.
 - Everything inside QEMU is out of scope: the NVMe command handling, the
   range cache and access checks, the migration blocker and qtest.
 
@@ -301,10 +341,13 @@ Settled while building it, where the draft leaves room:
   with INCOMPATIBLE for another major version or for a front end that
   cannot take the Global range. The server uses no features and no erase
   mechanisms, and takes the SSC of its reply from the core.
-- The server maps the core's errors: an unsupported security protocol to
-  UNSUPPORTED, an unsupported ComID to INVALID, and anything else to
-  INTERNAL_ERROR. Data or an allocation length beyond the negotiated
-  maximum transfer is INVALID.
+- The server maps the core's errors to the statuses of their TPer Error
+  IDs (see [Front ends](#front-ends)): an unsupported security protocol to
+  UNSUPPORTED, an unsupported ComID or another invalid command parameter
+  to INVALID, an invalid transfer length to INVALID_TRANSFER_LENGTH and a
+  Synchronous Protocol Violation to SYNC_VIOLATION, the last two from step
+  2b on, and anything else to INTERNAL_ERROR. Data or an allocation length
+  beyond the negotiated maximum transfer is INVALID.
 - A malformed payload is answered with PROTOCOL_ERROR and the connection
   goes on. A broken frame, such as an oversized message or a reply from
   the front end, ends the connection. Generations increase across
@@ -315,9 +358,10 @@ Settled while building it, where the draft leaves room:
   buffers of go-tcg-storage. It rejects longer transfers with
   `drive.ErrNotSupported`, as an NVMe controller rejects a transfer beyond
   its maximum data transfer size.
-- The socket drive maps UNSUPPORTED and INVALID to `drive.ErrNotSupported`,
-  as QEMU completes them with Invalid Field in Command, and other statuses
-  to a `tpersock.StatusError`. After a protocol violation or a lost
+- The socket drive maps UNSUPPORTED, INVALID and INVALID_TRANSFER_LENGTH
+  to `drive.ErrNotSupported`, as QEMU completes them with Invalid Field in
+  Command, and other statuses, SYNC_VIOLATION included, to a
+  `tpersock.StatusError`. After a protocol violation or a lost
   connection it fails closed: commands on security protocols 0x01 and
   0x02 return that error, while security protocol 0x00 is still answered.
 - The protocol carries no identity of the back end, so the socket drive
