@@ -195,6 +195,40 @@ func TestComPacketRecvShort(t *testing.T) {
 	}
 }
 
+// TestComPacketSyncViolation sends IF-SENDs to a ComID that awaits an
+// IF-RECV, also after an IF-RECV that was too short for the response.
+// They fail with a Synchronous Protocol Violation, whatever their length,
+// and leave the response pending. Level 0 Discovery and ComID management
+// are not part of the synchronous protocol. Once the host has the
+// response, the ComID takes IF-SENDs again.
+//
+// Ref: Core Spec §3.3.10.2.1; §3.3.10.3 b; §3.3.10.5 "Awaiting IF-RECV
+// (S3)"; §3.3.10.6 S3:S3 a, S3:S1 c.
+func TestComPacketSyncViolation(t *testing.T) {
+	tp := newTPer(t)
+	call := controlComPacket(unhex(t, propertiesCall("")))
+	resp := controlComPacket(unhex(t, propertiesResponse("")))
+	sendComPacket(t, tp, call)
+	if err := tp.IFSend(ProtocolTCG, 0x1000, call); !errors.Is(err, ErrSyncProtocolViolation) {
+		t.Errorf("IF-SEND with a pending response = %v, want %v", err, ErrSyncProtocolViolation)
+	}
+	recvComPacket(t, tp, 20)
+	if err := tp.IFSend(ProtocolTCG, 0x1000, make([]byte, 4096)); !errors.Is(err, ErrSyncProtocolViolation) {
+		t.Errorf("IF-SEND of 4096 bytes with a pending response = %v, want %v", err, ErrSyncProtocolViolation)
+	}
+	if err := tp.IFSend(ProtocolTCG, comIDLevel0Discovery, nil); err != nil {
+		t.Errorf("IF-SEND to Level 0 Discovery with a pending response = %v, want nil", err)
+	}
+	send(t, tp, 0x1000, request(0x1000, 0x0000, 1))
+	if got := recvComPacket(t, tp, 2048); !bytes.Equal(got, resp) {
+		t.Errorf("IF-RECV =\n% x\nwant\n% x", got, resp)
+	}
+	sendComPacket(t, tp, call)
+	if got := recvComPacket(t, tp, 2048); !bytes.Equal(got, resp) {
+		t.Errorf("IF-RECV after the next IF-SEND =\n% x\nwant\n% x", got, resp)
+	}
+}
+
 // TestComPacketSendTransferLength sends payloads up to and beyond the
 // TPer's MaxComPacketSize, for the default buffer and a larger one.
 //

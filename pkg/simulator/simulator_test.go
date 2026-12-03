@@ -5,6 +5,8 @@ import (
 	"errors"
 	"testing"
 
+	"github.com/mynetz/tcg-storage-simulator/internal/tper"
+	"github.com/open-source-firmware/go-tcg-storage/pkg/core/packet"
 	"github.com/open-source-firmware/go-tcg-storage/pkg/drive"
 )
 
@@ -96,6 +98,42 @@ func TestRejectedCommands(t *testing.T) {
 				t.Errorf("IFRecv error = %v, want %v", err, drive.ErrNotSupported)
 			}
 		})
+	}
+}
+
+// TestSyncProtocolViolation sends a Properties call twice without reading
+// the response in between. The second IF-SEND fails with the core's
+// error, not drive.ErrNotSupported: an NVMe drive reports a Synchronous
+// Protocol Violation as Command Sequence Error, which go-tcg-storage's
+// NVMe driver returns as an error of its own.
+//
+// Ref: Core Spec §3.3.10.2.1; SIIS v1.20 §6.5, Table 25.
+func TestSyncProtocolViolation(t *testing.T) {
+	s := newSimulator(t)
+	call := []byte{
+		0xF8,                                                 // Call
+		0xA8, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xFF, // SMUID
+		0xA8, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xFF, 0x01, // Properties
+		0xF0, 0xF1, // no parameters
+		0xF9, 0xF0, 0x00, 0x00, 0x00, 0xF1, // End of Data, status list
+	}
+	sub, err := packet.SubPacket{Kind: packet.KindData, Data: call}.MarshalBinary()
+	if err != nil {
+		t.Fatal(err)
+	}
+	pkt, err := packet.Packet{Payload: sub}.MarshalBinary()
+	if err != nil {
+		t.Fatal(err)
+	}
+	comPacket, err := packet.ComPacket{ComID: 0x1000, Payload: pkt}.MarshalBinary()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.IFSend(drive.SecurityProtocolTCGManagement, 0x1000, comPacket); err != nil {
+		t.Fatalf("first IFSend: %v", err)
+	}
+	if err := s.IFSend(drive.SecurityProtocolTCGManagement, 0x1000, comPacket); !errors.Is(err, tper.ErrSyncProtocolViolation) {
+		t.Errorf("second IFSend error = %v, want %v", err, tper.ErrSyncProtocolViolation)
 	}
 }
 

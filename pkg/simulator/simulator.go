@@ -205,9 +205,12 @@ func allocLen(buf []byte) uint32 {
 // Parameters:
 //   - err: the error of the core, or nil.
 //
-// Returns drive.ErrNotSupported for commands the core rejects at the
-// interface level, which an NVMe drive answers with Invalid Field in
-// Command (SIIS v1.20 §6.5, Table 25), and err otherwise.
+// Returns drive.ErrNotSupported for the commands the core rejects with an
+// invalid security protocol, transfer length or other command parameter,
+// which an NVMe drive answers with Invalid Field in Command (SIIS v1.20
+// §6.5, Table 25), and err otherwise. That includes a Synchronous Protocol
+// Violation, which an NVMe drive answers with Command Sequence Error and
+// go-tcg-storage's NVMe driver returns as an error of its own.
 // drive.ErrNotSupported is returned unwrapped, because go-tcg-storage
 // compares it with ==.
 func driveError(err error) error {

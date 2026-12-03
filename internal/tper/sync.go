@@ -19,17 +19,24 @@ const minComPacketSize = 2048 // Ref: Pyrite SSC v2.01 §4.1.1.1, Table 15
 //   - st: the state of the ComID.
 //   - data: the payload; its length is the transfer length.
 //
-// Returns nil once the payload is processed, an error wrapping
-// ErrInvalidTransferLength if the payload is larger than the TPer's
-// MaxComPacketSize, or an error of go-tcg-storage's encoders, which would
-// be a bug.
+// Returns nil once the payload is processed; an error wrapping
+// ErrSyncProtocolViolation if the ComID has a response that the host has
+// not retrieved yet; an error wrapping ErrInvalidTransferLength if the
+// payload is larger than the TPer's MaxComPacketSize; or an error of
+// go-tcg-storage's encoders, which would be a bug.
 //
 // The TPer processes the payload before it returns, so a ComID is never
 // seen processing (S2): it awaits an IF-RECV (S3) if the payload has a
-// response, and an IF-SEND (S1) otherwise.
+// response, and an IF-SEND (S1) otherwise. While it awaits an IF-RECV,
+// every IF-SEND is a violation, whatever its length, and leaves the
+// pending response in place.
 //
-// Ref: Core Spec §3.3.10.4 to §3.3.10.7; Pyrite SSC v2.01 §3.3.1.
+// Ref: Core Spec §3.3.10.2.1; §3.3.10.4 to §3.3.10.7; Pyrite SSC v2.01
+// §3.3.1.
 func (t *TPer) comPacketSend(comID uint16, st *comIDState, data []byte) error {
+	if st.pending != nil {
+		return fmt.Errorf("%w: ComID 0x%04x awaits an IF-RECV", ErrSyncProtocolViolation, comID)
+	}
 	if uint64(len(data)) > uint64(t.profile.MaxComPacketSize) {
 		return fmt.Errorf("%w: IF-SEND of %d bytes to ComID 0x%04x exceeds MaxComPacketSize %d",
 			ErrInvalidTransferLength, len(data), comID, t.profile.MaxComPacketSize)
