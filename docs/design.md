@@ -226,6 +226,23 @@ signed integers and continued byte sequences, are discarded (*Pyrite SSC*
 invalid tokens while the TPer does not support transactions (*Core Spec*
 §3.2.2.4.1).
 
+Step 2c adds regular sessions. StartSession on the control session opens
+a read-write session, one at a time across all ComIDs, and SyncSession
+returns its TSN; TSNs count up from 4096 (*Core Spec* §3.3.7.1.1). The
+TPer knows the SPs of a Pyrite TPer in its Original Factory State: the
+Admin SP Manufactured and the Locking SP Manufactured-Inactive, so
+sessions open to the Admin SP, as Anybody until step 2d adds
+authorities. The communication layer passes a Packet that names a
+session's TSN and HSN on its ComID to the session and discards Packets of
+no session (§3.3.10.7). Within a session, End of Session ends it, and
+every method fails with NOT_AUTHORIZED until the SPs get tables and
+methods in steps 2d and 2e. An error in a payload aborts the session; the
+TPer answers with CloseSession on the control session, or with the
+response of a method that completed before the error (§3.2.2.4). STACK_RESET
+aborts the sessions of its ComID without CloseSession, and
+VERIFY_COMID_VALID reports a ComID with an open session as Associated
+(§3.3.3, §3.3.4.7.5).
+
 ### Concurrency
 
 One mutex guards all state, and the core starts no goroutines. Each

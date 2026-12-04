@@ -34,6 +34,12 @@ type TPer struct {
 	// comIDs holds the state of the statically allocated ComIDs, indexed
 	// by ComID minus the base ComID.
 	comIDs []comIDState
+	// sps holds the SPs of the TPer.
+	sps []*securityProvider
+	// sessions holds the open regular sessions, at most maxSessions.
+	sessions []*session
+	// nextTSN is the TPer session number for the next session.
+	nextTSN uint32
 }
 
 // New returns a TPer with the given profile, in its factory state.
@@ -47,7 +53,7 @@ func New(p Profile) (*TPer, error) {
 	if err := p.validate(); err != nil {
 		return nil, err
 	}
-	t := &TPer{profile: p, comIDs: make([]comIDState, p.NumComIDs)}
+	t := &TPer{profile: p, comIDs: make([]comIDState, p.NumComIDs), sps: factorySPs(), nextTSN: firstTSN}
 	for i := range t.comIDs {
 		t.comIDs[i] = newComIDState()
 	}

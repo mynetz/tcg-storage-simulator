@@ -138,7 +138,6 @@ func TestComPacketDiscarded(t *testing.T) {
 		"empty SubPacket":                       controlComPacket(nil),
 		"Empty atoms only":                      controlComPacket([]byte{0xFF, 0xFF, 0xFF}),
 		"Properties on ThisSP":                  controlComPacket(unhex(t, "F8 A8 00 00 00 00 00 00 00 01"+hexProperties+"F0 F1"+hexStatusOK)),
-		"StartSession before step 2c":           controlComPacket(unhex(t, "F8"+hexSMUID+"A8 00 00 00 00 00 00 FF 02 F0 01 A8 00 00 02 05 00 00 00 01 01 F1"+hexStatusOK)),
 		"End of Session on the control session": controlComPacket([]byte{0xFA}),
 	}
 	for name, data := range tests {

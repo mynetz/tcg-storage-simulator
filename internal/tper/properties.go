@@ -73,7 +73,7 @@ func (t *TPer) tperProperties() []property {
 		{"MaxPackets", 1},
 		{"MaxSubpackets", 1},
 		{"MaxMethods", 1},
-		{"MaxSessions", 1},
+		{"MaxSessions", maxSessions},
 		{"MaxAuthentications", 2},
 		{"DefSessionTimeout", noLimit},
 	}
@@ -212,7 +212,7 @@ func (t *TPer) properties(st *comIDState, params list) ([]byte, error) {
 	sent := false
 	for _, param := range params {
 		n, ok := param.(named)
-		if name, isUint := n.name.(uint64); !ok || !isUint || name != 0 || sent {
+		if name, isUint := n.name.(uint64); !ok || !isUint || name != method.PropertiesHostProperties || sent {
 			return propertiesFailure(method.StatusInvalidParameter)
 		}
 		sent = true
@@ -249,7 +249,7 @@ func (t *TPer) properties(st *comIDState, params list) ([]byte, error) {
 	if sent {
 		// The TPer returns every host property it supports, with the
 		// value it uses (§5.2.2.1.2.2, §5.2.2.3).
-		mc.StartOptionalParameter(0, "HostProperties")
+		mc.StartOptionalParameter(method.PropertiesHostProperties, "HostProperties")
 		mc.StartList()
 		for _, p := range host.properties(t.profile.MaxResponseComPacketSize) {
 			mc.NamedUInt(p.name, uint(*p.value))

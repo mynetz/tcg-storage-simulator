@@ -128,7 +128,7 @@ as well as with the Go tests; the Gate column names both.
 | 2.0 Simulation target | `cmd/tper-emu` serves the core on a UNIX socket | Socket messages for connecting and forwarding commands; a socket drive; `drive.Open` connects to a UNIX socket | `tcgdiskstat` and `tcgsdiag` show the simulator's Level 0 Discovery |
 | 2a ComID management | VERIFY_COMID_VALID and STACK_RESET on the static ComIDs; GET_COMID and TPER_RESET rejected; security protocol 0x02 in `pkg/simulator`'s supported list | ComID management payloads (*Core Spec* §3.3.4.3.1, §3.3.4.7) | `core.IsComIDValid` and `core.StackReset` on the base ComID; `tcgsdiag` and `sedlockctl` reset its stack before their control session |
 | 2b Control session | ComPacket handling, synchronous IF-RECV, Properties | Exported packet headers (finding 5), hardened token decoder (finding 4), status codes; socket statuses for the TPer Error IDs of SIIS | `core.NewControlSession`; the control session checks of `tcgsdiag` |
-| 2c Sessions | StartSession and SyncSession, EndOfSession, CloseSession | Session Manager arguments | `ControlSession.NewSession`, `Session.Close`; the session checks of `tcgsdiag` |
+| 2c Sessions | StartSession and SyncSession, End of Session, CloseSession on aborts | Named optional parameters of the Session Manager methods, method responses | `ControlSession.NewSession`, `Session.Close`; the session checks of `tcgsdiag` |
 | 2d Admin SP | Typed tables, C_PIN (MSID, SID), Get, Set, Next, Authenticate, access control | UIDs for tables, rows and columns | Read the MSID, authenticate as SID, take ownership; the Admin SP checks of `tcgsdiag` |
 | 2e Locking SP | Activate, life cycle, Locking table (global range), LockingInfo, Level 0 locking bits | — | `locking.Initialize`, lock and unlock the global range; `gosedctl initial-setup`, `sedlockctl list`, `lock-all` and `unlock-all` |
 | 2f Mandatory feature sets | Revert, RevertSP, PSID revert, Block SID, DataStore, Random | Block SID descriptor | Revert flows; `gosedctl reset-sid`, `revert-tper` and `revert-noerase`; a complete `tcgsdiag` run |
@@ -319,6 +319,81 @@ Open beyond this step:
   that no IF-RECV through that front end fetches. Whether the TPer lowers
   the host's sizes to the front end's maximum transfer is open until
   front ends other than go-tcg-storage's socket drive connect (stage 3).
+
+### Step 2c: Sessions
+
+A host opens a regular session to an SP with the Session Manager's
+StartSession method, which the TPer answers with SyncSession, and ends it
+with the End of Session token (*Core Spec* §3.3.7.1, §5.2.3). Methods
+within a session address the SP. Their responses are a result list and a
+status list, in Packets that carry the session's TSN and HSN.
+
+go-tcg-storage:
+
+- The numbers that name the optional parameters of the Session Manager
+  methods: HostProperties of Properties, and those of StartSession
+  (*Core Spec* §3.2.4.1, §5.2.2.1, §5.2.3.1). go-tcg-storage builds its
+  calls with them.
+- The response to a method invoked within a session: the result list,
+  End of Data and the status list (*Core Spec* §3.2.4.2), built with the
+  methods that build calls. Pinned with the examples of the Opal
+  Application Note.
+
+Simulator:
+
+- StartSession opens a read-write session, and SyncSession returns its
+  TSN. A StartSession that fails returns SyncSession with the HSN, a TSN
+  of 0 and the status (*Core Spec* §5.3.4.1.5).
+- Packets go to the session that their TSN and HSN name on the ComID;
+  Packets of no open session are discarded (§3.3.10.7). End of Session
+  ends the session, and the TPer answers with End of Session.
+- Methods within a session fail with NOT_AUTHORIZED, because the SPs have
+  no tables and methods before steps 2d and 2e (§5.1.5.2). Unexpected
+  tokens and methods that the host aborts are answered as for the
+  control session, with the rules for regular sessions (§3.2.2.4.2).
+- Errors in a payload that the TPer resolved to a session abort the
+  session (*Pyrite SSC* §3.3.4.1.3).
+- STACK_RESET aborts the sessions of the ComID, and VERIFY_COMID_VALID
+  reports a ComID with an open session as Associated (*Core Spec*
+  §3.3.3, §3.3.4.7.5).
+
+Decided for this step:
+
+- One session at a time across all ComIDs, the MaxSessions that
+  Properties reports. A StartSession while it is open fails with
+  NO_SESSIONS_AVAILABLE, which the TCG test case ETC-22 accepts for a
+  MaxSessions of 1 and on which `tcgsdiag` stops counting sessions.
+- TSNs count up from 4096, the first TSN outside the range reserved for
+  special sessions (*Core Spec* §3.3.7.1.1).
+- The SPs are those of a Pyrite TPer in its Original Factory State: the
+  Admin SP Manufactured, the Locking SP Manufactured-Inactive (*Pyrite
+  SSC* §5.2.2, Table 27). Pyrite names no status for a session to a
+  Manufactured-Inactive SP; it fails with INVALID_PARAMETER, as the TCG
+  test case ETC-20 expects, and so does a SPID that names no SP.
+- Read-only sessions are not supported, as Pyrite permits (*Pyrite SSC*
+  §4.1.1.2): Properties omits MaxReadSessions, and StartSession with
+  Write = False fails with INVALID_PARAMETER.
+- StartSession takes the parameters that Pyrite requires: HostSessionID,
+  SPID, Write, HostChallenge and HostSigningAuthority (*Pyrite SSC*
+  §4.1.1.2). The other optional parameters fail with INVALID_PARAMETER,
+  as do SessionTimeout and TransTimeout, which a TPer without session
+  and transmission timeouts cannot honour (*Core Spec* §5.2.3.1).
+- Until the Admin SP gets its authorities in step 2d, sessions open as
+  Anybody, which needs no credential (*Core Spec* §5.3.4.1.2.1). A
+  HostSigningAuthority other than Anybody fails with NOT_AUTHORIZED.
+- When the TPer aborts a session over an error in a payload, it answers
+  that IF-SEND with CloseSession, which Pyrite makes optional (*Pyrite
+  SSC* §4.1.1.4) and the TCG test cases accept. If the payload completed
+  a method before the error, the answer is that method's response
+  instead, as *Core Spec* §3.2.2.4 requires. STACK_RESET aborts sessions
+  without CloseSession (§3.3.4.7.5).
+
+Open beyond this step:
+
+- go-tcg-storage host findings that the simulator does not need: the
+  host panics on a status list without values and on a CloseSession
+  with fewer than two parameters, and after `ErrTPerClosedSession` it
+  keeps the session, so a later `Close` times out.
 
 ### Facts checked against the specifications
 

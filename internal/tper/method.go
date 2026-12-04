@@ -2,6 +2,7 @@ package tper
 
 import (
 	"errors"
+	"slices"
 
 	"github.com/open-source-firmware/go-tcg-storage/pkg/core/stream"
 )
@@ -38,15 +39,20 @@ type call struct {
 	// expects the method to complete, any other value if it aborts the
 	// method.
 	status uint64
+	// end is the index of the first token after the status list.
+	end int
 }
 
 // Errors of parseCall.
 var (
-	// errNoCall reports a payload whose method call the TPer ignores: one
-	// that does not start with a method call, whose method header or
-	// status list holds an unexpected token, or that ends before the
-	// method does.
+	// errNoCall reports a payload without a complete method call: one
+	// that does not start with a method call, whose status list holds an
+	// unexpected token, or that ends before the method does.
 	errNoCall = errors.New("tper: no method call")
+	// errHeader reports a method call whose header holds an unexpected
+	// token between the Call token and the Start List token of the
+	// parameters.
+	errHeader = errors.New("tper: unexpected token in the method header")
 	// errParams reports a method call whose parameter list holds an
 	// unexpected token, which fails the method with INVALID_PARAMETER.
 	errParams = errors.New("tper: unexpected token in the parameter list")
@@ -78,6 +84,47 @@ func payloadTokens(data []byte) ([]stream.RawToken, bool) {
 	if err != nil {
 		return nil, false
 	}
+	return supportedTokens(toks)
+}
+
+// sessionTokens decodes the data of a Data SubPacket in a regular session
+// into the tokens that the TPer parses.
+//
+// Parameters:
+//   - data: the data.
+//
+// Returns the tokens up to and including the first End of Session token,
+// without the Empty atoms, or false if one of them is a token that the
+// TPer cannot decode or does not support (see payloadTokens).
+//
+// The TPer ignores the tokens after End of Session, whatever they are, so
+// an End of Session within a method cuts the method short.
+//
+// Ref: Core Spec §3.2.2.3.4 "Out of Order Control Tokens"; §3.3.7.1.5.
+func sessionTokens(data []byte) ([]stream.RawToken, bool) {
+	toks, err := stream.DecodeTokens(data)
+	switch i := slices.IndexFunc(toks, isEndOfSession); {
+	case i >= 0:
+		toks = toks[:i+1]
+	case err != nil:
+		return nil, false
+	}
+	return supportedTokens(toks)
+}
+
+// supportedTokens checks decoded tokens against the tokens that the TPer
+// supports.
+//
+// Parameters:
+//   - toks: the tokens.
+//
+// Returns the tokens without the Empty atoms, or false if one of them is
+// unsupported or invalid (see payloadTokens). The tokens may share toks's
+// array.
+//
+// Ref: Core Spec §3.2.2.4.1 "Invalid Tokens"; Pyrite SSC v2.01
+// §3.3.4.1.1, Table 13.
+func supportedTokens(toks []stream.RawToken) ([]stream.RawToken, bool) {
 	out := toks[:0]
 	for _, tok := range toks {
 		switch v := tok.Value.(type) {
@@ -107,12 +154,15 @@ func payloadTokens(data []byte) ([]stream.RawToken, bool) {
 //     integers and continued byte sequences are not expected.
 //
 // Returns the call. Returns errNoCall if the tokens do not start with a
-// complete method call: an unexpected token before the call, in its
-// header or in its status list makes the TPer ignore the call on a
-// control session, and so does a call that ends early, because methods do
-// not span ComPackets. Returns errParams, together with the method header
-// and the status, if the parameter list holds an unexpected token. Tokens
-// after the status list are not read.
+// complete method call: an unexpected token before the call or in its
+// status list, or a call that ends early, because methods do not span
+// ComPackets. Returns errHeader if the method header holds an unexpected
+// token. On a control session, the TPer ignores either call; in a
+// regular session, a call with errHeader fails with NOT_AUTHORIZED and
+// any other aborts the session. Returns errParams, together with the
+// method header, the status and the end of the call, if the parameter
+// list holds an unexpected token. Tokens after the status list are not
+// read.
 //
 // Ref: Core Spec §3.2.2.4.2 "Unexpected Tokens"; §3.2.4.2 "Method
 // Encoding"; §3.3.10.3 a.
@@ -120,12 +170,12 @@ func parseCall(toks []stream.RawToken) (call, error) {
 	p := newParser(toks)
 	// The method header: Call, InvokingID, MethodID and the Start List
 	// token of the parameters.
-	if len(toks) < 4 || !isToken(toks[0], stream.Call) || !isToken(toks[3], stream.StartList) {
+	if len(toks) < 4 || !isToken(toks[0], stream.Call) {
 		return call{}, errNoCall
 	}
 	var c call
-	if !uid8(toks[1], &c.invokingID) || !uid8(toks[2], &c.methodID) {
-		return call{}, errNoCall
+	if !uid8(toks[1], &c.invokingID) || !uid8(toks[2], &c.methodID) || !isToken(toks[3], stream.StartList) {
+		return call{}, errHeader
 	}
 	end := p.match[3]
 	if end < 0 {
@@ -149,6 +199,7 @@ func parseCall(toks []stream.RawToken) (call, error) {
 		}
 	}
 	c.status = toks[i+2].Value.(uint64)
+	c.end = statusEnd + 1
 	if perr != nil {
 		return c, perr
 	}
@@ -258,6 +309,16 @@ func (p *parser) value(i, to int) (any, int, error) {
 		}
 	}
 	return nil, 0, errParams
+}
+
+// isEndOfSession tells whether a token is End of Session.
+//
+// Parameters:
+//   - tok: the token.
+//
+// Returns true if tok is End of Session.
+func isEndOfSession(tok stream.RawToken) bool {
+	return isToken(tok, stream.EndOfSession)
 }
 
 // isToken tells whether a token is a given sequence or control token.

@@ -9,6 +9,7 @@ import (
 	"github.com/open-source-firmware/go-tcg-storage/pkg/core"
 	"github.com/open-source-firmware/go-tcg-storage/pkg/core/feature"
 	"github.com/open-source-firmware/go-tcg-storage/pkg/core/method"
+	"github.com/open-source-firmware/go-tcg-storage/pkg/core/table"
 	"github.com/open-source-firmware/go-tcg-storage/pkg/core/uid"
 	"github.com/open-source-firmware/go-tcg-storage/pkg/drive"
 )
@@ -167,21 +168,82 @@ func TestGoTCGStorageControlSession(t *testing.T) {
 	}
 }
 
-// TestGoTCGStorageNoSessions opens a control session and starts a session
-// on the Admin SP. The TPer does not recognize StartSession before step
-// 2c and ignores it, as it ignores unrecognized methods outside of
-// regular sessions, so go-tcg-storage times out waiting for the response.
-//
-// Ref: Core Spec §3.2.4.2.
-func TestGoTCGStorageNoSessions(t *testing.T) {
+// controlSession opens a control session on the base ComID of a
+// simulator that go-tcg-storage reaches in-process, and fails the test
+// if it cannot.
+func controlSession(t *testing.T) *core.ControlSession {
+	t.Helper()
 	c := openCore(t)
 	cs, err := core.NewControlSession(c.DriveIntf, c.Level0Discovery,
 		core.WithComID(core.ComID(c.PyriteV2.BaseComID)), core.WithReceiveTimeout(0, 0))
 	if err != nil {
 		t.Fatalf("core.NewControlSession: %v", err)
 	}
-	if _, err := cs.NewSession(uid.AdminSP); !errors.Is(err, method.ErrMethodTimeout) {
-		t.Errorf("NewSession error = %v, want %v", err, method.ErrMethodTimeout)
+	return cs
+}
+
+// TestGoTCGStorageSessions opens and closes sessions with go-tcg-storage's
+// ControlSession.NewSession and Session.Close. A session to the Admin SP
+// opens with a TSN outside the reserved range. Reading the MSID fails
+// with NOT_AUTHORIZED, because the Admin SP has no tables before step 2d.
+// A second session fails with NO_SESSIONS_AVAILABLE, as the TPer supports
+// one at a time. Once
+// the first is closed, the next opens with another TSN. A session to the
+// Locking SP, which is Manufactured-Inactive, fails with
+// INVALID_PARAMETER.
+//
+// Ref: Core Spec §3.3.7.1.1, §3.3.7.1.5; §5.2.3.1, §5.2.3.2; Pyrite SSC
+// v2.01 §5.2.2.1. TCG Storage Opal Family Test Cases v1.02, ETC-20,
+// ETC-22.
+func TestGoTCGStorageSessions(t *testing.T) {
+	cs := controlSession(t)
+	s, err := cs.NewSession(uid.AdminSP)
+	if err != nil {
+		t.Fatalf("NewSession(Admin SP): %v", err)
+	}
+	if s.TSN < 4096 {
+		t.Errorf("TSN = %d, want at least 4096", s.TSN)
+	}
+	if _, err := table.Admin_C_PIN_MSID_GetPIN(s); !errors.Is(err, method.ErrMethodStatusNotAuthorized) {
+		t.Errorf("Admin_C_PIN_MSID_GetPIN error = %v, want %v until step 2d", err, method.ErrMethodStatusNotAuthorized)
+	}
+	if _, err := cs.NewSession(uid.AdminSP); !errors.Is(err, method.ErrMethodStatusNoSessionsAvailable) {
+		t.Errorf("second NewSession(Admin SP) error = %v, want %v", err, method.ErrMethodStatusNoSessionsAvailable)
+	}
+	if err := s.Close(); err != nil {
+		t.Errorf("Close: %v", err)
+	}
+	next, err := cs.NewSession(uid.AdminSP)
+	if err != nil {
+		t.Fatalf("NewSession(Admin SP) after Close: %v", err)
+	}
+	if next.TSN == s.TSN {
+		t.Errorf("TSN after Close = %d, want another than %d", next.TSN, s.TSN)
+	}
+	if err := next.Close(); err != nil {
+		t.Errorf("Close: %v", err)
+	}
+	if _, err := controlSession(t).NewSession(uid.LockingSP); !errors.Is(err, method.ErrMethodStatusInvalidParameter) {
+		t.Errorf("NewSession(Locking SP) error = %v, want %v", err, method.ErrMethodStatusInvalidParameter)
+	}
+}
+
+// TestGoTCGStorageLeftSession leaves a session open, as go-tcg-storage's
+// tools do when they fail, and opens a control session again, whose
+// STACK_RESET aborts the session. A new session then opens.
+//
+// Ref: Core Spec §3.3.4.7.5 item 1.
+func TestGoTCGStorageLeftSession(t *testing.T) {
+	c := openCore(t)
+	for i := range 2 {
+		cs, err := core.NewControlSession(c.DriveIntf, c.Level0Discovery,
+			core.WithComID(core.ComID(c.PyriteV2.BaseComID)), core.WithReceiveTimeout(0, 0))
+		if err != nil {
+			t.Fatalf("core.NewControlSession #%d: %v", i+1, err)
+		}
+		if _, err := cs.NewSession(uid.AdminSP); err != nil {
+			t.Fatalf("NewSession(Admin SP) #%d: %v", i+1, err)
+		}
 	}
 }
 

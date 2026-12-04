@@ -2,6 +2,7 @@ package tper
 
 import (
 	"fmt"
+	"slices"
 
 	"github.com/open-source-firmware/go-tcg-storage/pkg/core/comid"
 )
@@ -39,18 +40,30 @@ func newComIDState() comIDState {
 	return comIDState{host: initialHostProperties()}
 }
 
-// resetStack resets the synchronous protocol stack of the ComID, as a
-// STACK_RESET does: the pending response is dropped, so that the ComID
-// awaits an IF-SEND, and the host properties return to the initial
-// assumptions. The response to ComID management requests stays.
+// resetStack resets the synchronous protocol stack of a ComID, as a
+// STACK_RESET does.
 //
-// Sessions, which a stack reset also aborts, do not exist yet.
+// Parameters:
+//   - comID: the ComID.
+//   - st: the state of the ComID.
 //
-// Ref: Core Spec §3.3.4.7.5 items 4, 6 and 7; §3.3.10.6 S3:S1 b;
+// The open sessions of the ComID are aborted without a CloseSession, the
+// pending response is dropped, so that the ComID awaits an IF-SEND, and
+// the host properties return to the initial assumptions. The response to
+// ComID management requests stays.
+//
+// The caller holds t.mu.
+//
+// Ref: Core Spec §3.3.4.7.5 items 1, 4, 6 and 7; §3.3.10.6 S3:S1 b;
 // §5.2.2.4.5.
-func (s *comIDState) resetStack() {
-	s.pending = nil
-	s.host = initialHostProperties()
+func (t *TPer) resetStack(comID uint16, st *comIDState) {
+	for _, s := range slices.Clone(t.sessions) {
+		if s.comID == comID {
+			t.closeSession(s)
+		}
+	}
+	st.pending = nil
+	st.host = initialHostProperties()
 }
 
 // staticComID returns the state of a statically allocated ComID.
@@ -75,22 +88,27 @@ func (t *TPer) staticComID(comID uint16) (*comIDState, bool) {
 // Parameters:
 //   - e: the Extended ComID.
 //
-// Returns Issued for a statically allocated ComID with the extension
-// 0x0000, and Invalid for every other Extended ComID.
+// Returns Associated for a statically allocated ComID with the extension
+// 0x0000 and an open session, Issued for one without, and Invalid for
+// every other Extended ComID.
 //
 // Statically allocated ComIDs are always active and have the extension
-// 0x0000 (Pyrite SSC §3.3.3); without sessions, an active ComID is Issued.
-// The TPer issues no other ComIDs, so any other Extended ComID has not
-// been issued since the last reset, which makes it Invalid.
+// 0x0000 (Pyrite SSC §3.3.3). An active ComID is Associated while a
+// session is open on it, and Issued otherwise. The TPer issues no other
+// ComIDs, so any other Extended ComID has not been issued since the last
+// reset, which makes it Invalid.
 //
 // The caller holds t.mu.
 //
 // Ref: Core Spec §3.3.3, §3.3.3.1; Pyrite SSC v2.01 §3.3.3.
 func (t *TPer) extendedComIDState(e comid.ExtendedComID) comid.State {
-	if _, ok := t.staticComID(e.ComID); ok && e.Extension == 0x0000 {
-		return comid.StateIssued
+	if _, ok := t.staticComID(e.ComID); !ok || e.Extension != 0x0000 {
+		return comid.StateInvalid
 	}
-	return comid.StateInvalid
+	if slices.ContainsFunc(t.sessions, func(s *session) bool { return s.comID == e.ComID }) {
+		return comid.StateAssociated
+	}
+	return comid.StateIssued
 }
 
 // handleComIDRequest processes a HANDLE_COMID_REQUEST on a statically
@@ -129,9 +147,9 @@ func (t *TPer) handleComIDRequest(comID uint16, st *comIDState, data []byte) err
 		resp.Data, err = comid.VerifyComIDValid{State: t.extendedComIDState(req.ExtendedComID)}.MarshalBinary()
 	case comid.RequestStackReset:
 		status := comid.StackResetFailure
-		if t.extendedComIDState(req.ExtendedComID) == comid.StateIssued {
+		if t.extendedComIDState(req.ExtendedComID) != comid.StateInvalid {
 			target, _ := t.staticComID(req.ExtendedComID.ComID)
-			target.resetStack()
+			t.resetStack(req.ExtendedComID.ComID, target)
 			status = comid.StackResetSuccess
 		}
 		resp.Data, err = status.MarshalBinary()

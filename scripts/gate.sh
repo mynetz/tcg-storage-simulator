@@ -97,9 +97,11 @@ grep -Eq 'TPer emulator +Socket +Pyrite 2 +l *$' "$work/tcgdiskstat.out" ||
 # Level 0 Discovery of the default profile. The drive has no dynamic
 # ComIDs, so tcgsdiag cannot allocate one and uses the base ComID. On it,
 # tcgsdiag resets the stack and opens a control session, which reports
-# the TPer's MaxComPacketSize, with every combination of options it
-# probes. Its checks after the control session need the steps after 2b
-# and fail until then; it reports them and exits with 0.
+# the TPer's MaxComPacketSize, and verifies it by opening and closing a
+# session to the Admin SP. It opens sessions until the TPer reports that
+# none are available, which happens at the second, and closes the first.
+# Its checks within the sessions need the steps after 2c and fail until
+# then; it reports them and exits with 0.
 echo ">> tcgsdiag $sock"
 before=$(log_lines)
 "$work/tcgsdiag" "$sock" >"$work/tcgsdiag.out" 2>&1 ||
@@ -114,25 +116,31 @@ for want in \
 	'SupportedMechanisms: (feature.DataRemovalMechanism) 1' \
 	'Unable to auto-allocate ComID: operation is not supported' \
 	'Creating control session with ComID 0x00001000' \
-	'TPer MaxComPacketSize: 2048'; do
+	'TPer MaxComPacketSize: 2048' \
+	'Established working control session (extended properties=true, MaxComPacketSize=1048576)' \
+	'Opened 1 session(s)' \
+	'Session #0 closed'; do
 	grep -Fq "$want" "$work/tcgsdiag.out" || fail "tcgsdiag does not report \"$want\""
 done
-for unwanted in 'Querying TPer MaxComPacketSize failed' 'NewControlSession failed'; do
+for unwanted in 'Querying TPer MaxComPacketSize failed' 'NewControlSession failed' \
+	'Verifying control session failed' 's.NewSession (#' 'Session.Close (#'; do
 	! grep -Fq "$unwanted" "$work/tcgsdiag.out" || fail "tcgsdiag reports \"$unwanted\""
 done
 expect_log "$before" "$stack_reset" "tcgsdiag did not reset the stack of the base ComID"
 expect_log "$before" "$properties_2048" "tcgsdiag did not receive the response to Properties for a buffer of 2048 bytes"
 expect_log "$before" "$properties_1mib" "tcgsdiag did not receive the response to Properties for a buffer of 1 MiB"
 
-# sedlockctl falls back to the base ComID as well, resets its stack and
-# opens its control session. The session on the Admin SP that it opens
-# next needs step 2c.
+# sedlockctl falls back to the base ComID as well, resets its stack,
+# opens its control session and a session to the Admin SP. Reading the
+# MSID in that session needs step 2d.
 echo ">> sedlockctl $sock list"
 before=$(log_lines)
 PASS=gate "$work/sedlockctl" "$sock" list >"$work/sedlockctl.out" 2>&1 || true
 cat "$work/sedlockctl.out"
 ! grep -Fq 'failed to create control session' "$work/sedlockctl.out" ||
 	fail "sedlockctl could not open its control session"
+! grep -Fq 'admin session creation failed' "$work/sedlockctl.out" ||
+	fail "sedlockctl could not open its session to the Admin SP"
 expect_log "$before" "$stack_reset" "sedlockctl did not reset the stack of the base ComID"
 expect_log "$before" "$properties_1mib" "sedlockctl did not receive the response to Properties"
 
