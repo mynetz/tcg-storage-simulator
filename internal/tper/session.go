@@ -3,8 +3,10 @@ package tper
 import (
 	"errors"
 	"math"
+	"slices"
 
 	"github.com/open-source-firmware/go-tcg-storage/pkg/core/method"
+	"github.com/open-source-firmware/go-tcg-storage/pkg/core/stream"
 	"github.com/open-source-firmware/go-tcg-storage/pkg/core/uid"
 )
 
@@ -271,6 +273,44 @@ func syncSession(hsn uint64, tsn uint32, status method.Status) ([]byte, error) {
 	mc.UInt(uint(hsn))
 	mc.UInt(uint(tsn))
 	return marshalResponse(mc, status)
+}
+
+// sessionData runs the data of a Data SubPacket in a regular session.
+//
+// Parameters:
+//   - s: the session.
+//   - data: the data of the SubPacket.
+//
+// Returns the tokens of the reply, or nil if the TPer sends none.
+//
+// End of Session ends the session successfully: the TPer answers with an
+// End of Session token of its own and releases the session. It ignores
+// the tokens after End of Session, and any other data for now.
+//
+// The caller holds t.mu.
+//
+// Ref: Core Spec §3.2.2.3.3.3 "End of Session"; §3.3.7.1.5 "Ending
+// Sessions".
+func (t *TPer) sessionData(s *session, data []byte) []byte {
+	toks, ok := payloadTokens(data)
+	if !ok || len(toks) == 0 || !isToken(toks[0], stream.EndOfSession) {
+		return nil
+	}
+	t.closeSession(s)
+	return stream.Token(stream.EndOfSession)
+}
+
+// closeSession releases an open session, so that its TSN and the
+// resources of the TPer are free for other sessions.
+//
+// Parameters:
+//   - s: the session.
+//
+// The caller holds t.mu.
+//
+// Ref: Core Spec §3.3.7.1.5 "Ending Sessions".
+func (t *TPer) closeSession(s *session) {
+	t.sessions = slices.DeleteFunc(t.sessions, func(o *session) bool { return o == s })
 }
 
 // newTSN assigns a TPer session number to a new session.

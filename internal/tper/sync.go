@@ -51,7 +51,7 @@ func (t *TPer) comPacketSend(comID uint16, st *comIDState, data []byte) error {
 		return fmt.Errorf("%w: IF-SEND of %d bytes to ComID 0x%04x exceeds MaxComPacketSize %d",
 			ErrInvalidTransferLength, len(data), comID, t.profile.MaxComPacketSize)
 	}
-	r, err := t.controlSession(comID, st, data)
+	r, err := t.comPacket(comID, st, data)
 	if err != nil || r == nil {
 		return err
 	}
@@ -59,8 +59,8 @@ func (t *TPer) comPacketSend(comID uint16, st *comIDState, data []byte) error {
 	return err
 }
 
-// controlSession finds the data of the control session in a ComPacket
-// and runs the Session Manager on it.
+// comPacket finds the Packet in the payload of an IF-SEND and passes it
+// to its session.
 //
 // Parameters:
 //   - comID: the ComID of the IF-SEND.
@@ -70,23 +70,24 @@ func (t *TPer) comPacketSend(comID uint16, st *comIDState, data []byte) error {
 // Returns the reply, nil if the TPer sends none, or an error of
 // go-tcg-storage's encoder, which would be a bug.
 //
-// The TPer discards a payload that is not a ComPacket of the ComID, whose
-// Packets or SubPackets do not decode, or whose session it cannot
-// resolve, because only the control session exists, with TSN and HSN 0
-// (Core Spec §3.3.10.7 a; Pyrite SSC §3.3.4.1.3). It reads the first
-// Packet only, as the TPer reports a MaxPackets of 1 and may ignore the
-// rest (§5.2.2.4.1.3), and discards a Packet with more SubPackets than
-// its MaxSubpackets of 1 (§5.2.2.4.1.1). It ignores a Credit Control
-// SubPacket, as the synchronous protocol does (§5.2.2.4.1.11), and the
+// The TPer discards a payload that is not a ComPacket of the ComID or
+// whose Packets do not decode (Core Spec §3.3.10.7 a; Pyrite SSC
+// §3.3.4.1.3), and an empty ComPacket has no response (§3.3.10.6 S2:S1
+// d). It reads the first Packet only, as the TPer reports a MaxPackets of
+// 1 and may ignore the rest (§5.2.2.4.1.3). A Packet with TSN and HSN 0
+// belongs to the control session, any other to the open session on the
+// ComID with its TSN and HSN; the TPer discards a Packet of no session,
+// because it cannot resolve the session (§3.3.10.7 a). It ignores the
 // sequence numbers and acknowledgements that it does not support
-// (§5.2.2.4.1.9, §5.2.2.4.1.10). Empty ComPackets, Packets and
-// SubPackets have no response (§3.3.10.6 S2:S1 d).
+// (§5.2.2.4.1.9, §5.2.2.4.1.10).
 //
 // A Packet cannot exceed the TPer's MaxPacketSize, because a ComPacket
 // no larger than its MaxComPacketSize cannot hold one.
 //
-// Ref: Core Spec §3.2.3; §3.3.10.6; §5.2.2.4.1.
-func (t *TPer) controlSession(comID uint16, st *comIDState, data []byte) (*reply, error) {
+// The caller holds t.mu.
+//
+// Ref: Core Spec §3.2.3; §3.3.2; §3.3.7.1; §3.3.10.6; §5.2.2.4.1.
+func (t *TPer) comPacket(comID uint16, st *comIDState, data []byte) (*reply, error) {
 	var c packet.ComPacket
 	if err := c.UnmarshalBinary(data); err != nil || c.ComID != comID || c.ComIDExtension != 0x0000 {
 		return nil, nil
@@ -96,9 +97,37 @@ func (t *TPer) controlSession(comID uint16, st *comIDState, data []byte) (*reply
 		return nil, nil
 	}
 	p := pkts[0]
-	if p.TSN != 0 || p.HSN != 0 {
+	if p.TSN == 0 && p.HSN == 0 {
+		return t.controlSession(comID, st, p)
+	}
+	s := t.findSession(comID, p.TSN)
+	if s == nil || s.hsn != p.HSN {
 		return nil, nil
 	}
+	return t.regularSession(s, p)
+}
+
+// controlSession runs the Session Manager on a Packet of the control
+// session.
+//
+// Parameters:
+//   - comID: the ComID of the IF-SEND.
+//   - st: the state of the ComID.
+//   - p: the Packet.
+//
+// Returns the reply, nil if the TPer sends none, or an error of
+// go-tcg-storage's encoder, which would be a bug.
+//
+// The TPer discards a Packet whose SubPackets do not decode, or that has
+// more SubPackets than its MaxSubpackets of 1 (Core Spec §5.2.2.4.1.1). It
+// ignores a Credit Control SubPacket, as the synchronous protocol does
+// (§5.2.2.4.1.11). An empty Packet or SubPacket has no response
+// (§3.3.10.6 S2:S1 d).
+//
+// The caller holds t.mu.
+//
+// Ref: Core Spec §3.2.3; §3.3.7.1.2; §3.3.10.7 a; §5.2.2.4.1.
+func (t *TPer) controlSession(comID uint16, st *comIDState, p packet.Packet) (*reply, error) {
 	subs, err := p.SubPackets()
 	if err != nil || len(subs) != 1 || subs[0].Kind != packet.KindData {
 		return nil, nil
@@ -108,6 +137,33 @@ func (t *TPer) controlSession(comID uint16, st *comIDState, data []byte) (*reply
 		return nil, err
 	}
 	return &reply{tokens: tokens}, nil
+}
+
+// regularSession runs a Packet of a regular session.
+//
+// Parameters:
+//   - s: the session.
+//   - p: the Packet.
+//
+// Returns the reply in a Packet of the session, or nil if the TPer sends
+// none.
+//
+// The TPer takes a Packet with one Data SubPacket. It ignores other
+// Packets for now.
+//
+// The caller holds t.mu.
+//
+// Ref: Core Spec §3.2.3; §3.3.7.1; §5.2.2.4.1.
+func (t *TPer) regularSession(s *session, p packet.Packet) (*reply, error) {
+	subs, err := p.SubPackets()
+	if err != nil || len(subs) != 1 || subs[0].Kind != packet.KindData {
+		return nil, nil
+	}
+	tokens := t.sessionData(s, subs[0].Data)
+	if tokens == nil {
+		return nil, nil
+	}
+	return &reply{tsn: s.tsn, hsn: s.hsn, tokens: tokens}, nil
 }
 
 // responseComPacket frames a reply.

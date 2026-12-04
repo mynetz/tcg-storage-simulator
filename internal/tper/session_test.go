@@ -57,6 +57,85 @@ func startSession(t *testing.T, tp *TPer, comID uint16, tsn string) {
 	}
 }
 
+// sessionComPacket frames tokens for a regular session on the base ComID:
+// one Packet with the session numbers and one Data SubPacket.
+func sessionComPacket(tsn, hsn uint32, tokens []byte) []byte {
+	return comPacketOf(0x1000, 0x0000, packetOf(tsn, hsn, subPacketOf(0x0000, tokens)))
+}
+
+// TestEndOfSession ends a session with End of Session. The TPer answers
+// with End of Session in a Packet of the session, as the Opal Application
+// Note shows, and releases the session, so that the next session opens
+// with the next TSN. Empty atoms and the tokens after End of Session are
+// ignored.
+//
+// Ref: Core Spec §3.2.2.3.1.5; §3.2.2.3.3.3; §3.3.7.1.5. TCG Storage
+// Application Note: Encrypting Drives Compliant with Opal SSC v1.00
+// r1.00, §3.2.2.3, Tables 6 and 7.
+func TestEndOfSession(t *testing.T) {
+	tests := map[string]string{
+		"End of Session":                    "FA",
+		"Empty atoms around End of Session": "FF FA FF",
+		"tokens after End of Session":       "FA 01 02",
+	}
+	for name, tokens := range tests {
+		t.Run(name, func(t *testing.T) {
+			tp := newTPer(t)
+			startSession(t, tp, 0x1000, "82 10 00")
+			sendComPacket(t, tp, sessionComPacket(4096, 1, unhex(t, tokens)))
+			if got, want := recvComPacket(t, tp, 2048), sessionComPacket(4096, 1, []byte{0xFA}); !bytes.Equal(got, want) {
+				t.Errorf("IF-RECV =\n% x\nwant\n% x", got, want)
+			}
+			if len(tp.sessions) != 0 {
+				t.Errorf("sessions = %+v, want none", tp.sessions)
+			}
+			startSession(t, tp, 0x1000, "82 10 01")
+		})
+	}
+}
+
+// TestSessionPacketDiscarded sends End of Session in Packets that name no
+// open session on the ComID. The TPer cannot resolve their session, so it
+// discards them, and the session stays open.
+//
+// Ref: Core Spec §3.3.2; §3.3.7.1.1; §3.3.10.7 a; Pyrite SSC v2.01
+// §3.3.4.1.3. TCG Storage Opal Family Test Cases v1.02, ETC-04.
+func TestSessionPacketDiscarded(t *testing.T) {
+	eos := subPacketOf(0x0000, []byte{0xFA})
+	tests := map[string]struct {
+		comID uint16
+		data  []byte
+	}{
+		"other HSN":     {0x1000, comPacketOf(0x1000, 0x0000, packetOf(4096, 2, eos))},
+		"other TSN":     {0x1000, comPacketOf(0x1000, 0x0000, packetOf(4097, 1, eos))},
+		"TSN 0":         {0x1000, comPacketOf(0x1000, 0x0000, packetOf(0, 1, eos))},
+		"other ComID":   {0x1001, comPacketOf(0x1001, 0x0000, packetOf(4096, 1, eos))},
+		"two Packets":   {0x1000, comPacketOf(0x1000, 0x0000, packetOf(4097, 1, eos), packetOf(4096, 1, eos))},
+		"no SubPackets": {0x1000, comPacketOf(0x1000, 0x0000, packetOf(4096, 1))},
+	}
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			p := Pyrite()
+			p.NumComIDs = 2
+			tp, err := New(p)
+			if err != nil {
+				t.Fatalf("New: %v", err)
+			}
+			startSession(t, tp, 0x1000, "82 10 00")
+			if err := tp.IFSend(ProtocolTCG, tc.comID, tc.data); err != nil {
+				t.Fatalf("IFSend: %v", err)
+			}
+			resp, err := tp.IFRecv(ProtocolTCG, tc.comID, 2048)
+			if want := comPacketOf(tc.comID, 0x0000); err != nil || !bytes.Equal(resp, want) {
+				t.Errorf("IF-RECV = % x, %v; want % x", resp, err, want)
+			}
+			if len(tp.sessions) != 1 {
+				t.Errorf("sessions = %+v, want the one open session", tp.sessions)
+			}
+		})
+	}
+}
+
 // TestStartSession opens read-write sessions to the Admin SP as Anybody:
 // without a HostSigningAuthority, and naming Anybody with a HostChallenge,
 // which the TPer ignores. SyncSession echoes the HostSessionID and assigns
