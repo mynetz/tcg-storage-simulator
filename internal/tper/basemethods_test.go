@@ -213,3 +213,129 @@ func TestEvaluate(t *testing.T) {
 		}
 	}
 }
+
+// TestNext enumerates the objects of the Admin SP's tables in a session as
+// Anybody, in the order of their UIDs: all of them, those after Where, and
+// at most Count. Next fails with NOT_AUTHORIZED on tables without an
+// association, among them the AccessControl table, and on objects, and
+// with INVALID_PARAMETER for a Where that names no object of the table or
+// for malformed parameters.
+//
+// Ref: Core Spec §5.3.3.8; §5.3.4.2.7; Pyrite SSC v2.01 §4.2.1.4, Table 19;
+// §4.2.1.5, Table 20. TCG Storage Opal Family Test Cases v1.02, SPF-06.
+func TestNext(t *testing.T) {
+	methods := []uid.MethodID{uid.OpalNext, uid.OpalGetACL, uid.OpalGet, uid.OpalSet, uid.OpalAuthenticate, uid.OpalRandom}
+	uids := func(ids ...uid.MethodID) string {
+		s := "F0"
+		for _, id := range ids {
+			s += hexUID(id)
+		}
+		return s + " F1"
+	}
+	tests := []struct {
+		name string
+		call string
+		resp string
+	}{
+		{"MethodID", methodCall(uid.Base_MethodIDTable, uid.OpalNext, ""), result(uids(methods...))},
+		{"MethodID after the first", methodCall(uid.Base_MethodIDTable, uid.OpalNext, "F2 00"+hexUID(uid.OpalNext)+" F3"), result(uids(methods[1:]...))},
+		{
+			"MethodID, one after the first", methodCall(uid.Base_MethodIDTable, uid.OpalNext, "F2 00"+hexUID(uid.OpalNext)+" F3 F2 01 01 F3"),
+			result(uids(uid.OpalGetACL)),
+		},
+		{"MethodID, the first two", methodCall(uid.Base_MethodIDTable, uid.OpalNext, "F2 01 02 F3"), result(uids(methods[:2]...))},
+		{"MethodID, none", methodCall(uid.Base_MethodIDTable, uid.OpalNext, "F2 01 00 F3"), result("F0 F1")},
+		{"MethodID after the last", methodCall(uid.Base_MethodIDTable, uid.OpalNext, "F2 00"+hexUID(uid.OpalRandom)+" F3"), result("F0 F1")},
+		{
+			"C_PIN", methodCall(uid.Admin_C_PINTable, uid.OpalNext, ""),
+			result("F0" + hexUID(uid.Admin_C_PIN_SIDRow) + hexUID(uid.Admin_C_PIN_MSIDRow) + " F1"),
+		},
+		{"SP", methodCall(uid.Admin_SPTable, uid.OpalNext, ""), result("F0" + hexUID(uid.AdminSP) + hexUID(uid.LockingSP) + " F1")},
+		{"SPInfo", methodCall(uid.Base_SPInfoTable, uid.OpalNext, ""), hexNotAuthorized},
+		{"AccessControl", methodCall(uid.Base_AccessControlTable, uid.OpalNext, ""), hexNotAuthorized},
+		{"object", methodCall(uid.Admin_C_PIN_MSIDRow, uid.OpalNext, ""), hexNotAuthorized},
+		{"Where in another table", methodCall(uid.Base_MethodIDTable, uid.OpalNext, "F2 00"+hexUID(uid.Admin_C_PIN_SIDRow)+" F3"), hexInvalidParameter},
+		{"Where of 7 bytes", methodCall(uid.Base_MethodIDTable, uid.OpalNext, "F2 00 A7 00 00 00 06 00 00 00 F3"), hexInvalidParameter},
+		{"Count as bytes", methodCall(uid.Base_MethodIDTable, uid.OpalNext, "F2 01 A1 01 F3"), hexInvalidParameter},
+		{"Count before Where", methodCall(uid.Base_MethodIDTable, uid.OpalNext, "F2 01 01 F3 F2 00"+hexUID(uid.OpalNext)+" F3"), hexInvalidParameter},
+		{"unknown parameter", methodCall(uid.Base_MethodIDTable, uid.OpalNext, "F2 02 01 F3"), hexInvalidParameter},
+		{"required parameter", methodCall(uid.Base_MethodIDTable, uid.OpalNext, "01"), hexInvalidParameter},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			tp := newTPer(t)
+			startSession(t, tp, 0x1000, "82 10 00")
+			invoke(t, tp, tc.call, tc.resp)
+		})
+	}
+}
+
+// TestGetACL reads ACLs of the Admin SP's AccessControl table in a session
+// as Anybody, whom every GetACLACL of Pyrite permits. GetACL fails with
+// NOT_AUTHORIZED when it is invoked on anything but the AccessControl table
+// or names an association that does not exist, and with
+// INVALID_PARAMETER unless its parameters are two UIDs.
+//
+// Ref: Core Spec §5.1.5.2; §5.3.3.13; Pyrite SSC v2.01 §4.2.1.5, Table 20.
+func TestGetACL(t *testing.T) {
+	getACL := func(params string) string {
+		return methodCall(uid.Base_AccessControlTable, uid.OpalGetACL, params)
+	}
+	tests := []struct {
+		name string
+		call string
+		resp string
+	}{
+		{"C_PIN_SID.Get", getACL(hexUID(uid.Admin_C_PIN_SIDRow) + hexUID(uid.OpalGet)), result("F0" + hexUID(uid.ACE_C_PIN_SID_Get_NOPIN) + " F1")},
+		{"C_PIN_SID.Set", getACL(hexUID(uid.Admin_C_PIN_SIDRow) + hexUID(uid.OpalSet)), result("F0" + hexUID(uid.ACE_C_PIN_SID_Set_PIN) + " F1")},
+		{"ThisSP.Authenticate", getACL(hexUID(uid.InvokeIDThisSP) + hexUID(uid.OpalAuthenticate)), result("F0" + hexUID(uid.ACE_Anybody) + " F1")},
+		{"C_PIN_MSID.Set", getACL(hexUID(uid.Admin_C_PIN_MSIDRow) + hexUID(uid.OpalSet)), hexNotAuthorized},
+		{"AccessControl.GetACL", getACL(hexUID(uid.Base_AccessControlTable) + hexUID(uid.OpalGetACL)), hexNotAuthorized},
+		{"invoked on ThisSP", methodCall(uid.InvokeIDThisSP, uid.OpalGetACL, hexUID(uid.InvokeIDThisSP)+hexUID(uid.OpalAuthenticate)), hexNotAuthorized},
+		{"one parameter", getACL(hexUID(uid.Admin_C_PIN_SIDRow)), hexInvalidParameter},
+		{"three parameters", getACL(hexUID(uid.Admin_C_PIN_SIDRow) + hexUID(uid.OpalGet) + " 00"), hexInvalidParameter},
+		{"MethodID of 4 bytes", getACL(hexUID(uid.Admin_C_PIN_SIDRow) + " A4 00 00 00 16"), hexInvalidParameter},
+		{"named parameter", getACL(hexUID(uid.Admin_C_PIN_SIDRow) + " F2 00" + hexUID(uid.OpalGet) + " F3"), hexInvalidParameter},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			tp := newTPer(t)
+			startSession(t, tp, 0x1000, "82 10 00")
+			invoke(t, tp, tc.call, tc.resp)
+		})
+	}
+}
+
+// TestGetACLNotPermitted reads an ACL whose GetACLACL the session does not
+// satisfy, which Pyrite's AccessControl tables do not have: GetACL fails
+// with NOT_AUTHORIZED.
+//
+// Ref: Core Spec §5.1.5.2; §5.3.3.13; §5.3.4.3.1.
+func TestGetACLNotPermitted(t *testing.T) {
+	tp := newTPer(t)
+	startSession(t, tp, 0x1000, "82 10 00")
+	a := association{invokingID: uid.Admin_C_PIN_SIDRow, methodID: uid.OpalGet}
+	ac := tp.adminSP().access[a]
+	ac.getACLACL = []uid.RowUID{uid.ACE_C_PIN_SID_Set_PIN}
+	tp.adminSP().access[a] = ac
+	invoke(t, tp, methodCall(uid.Base_AccessControlTable, uid.OpalGetACL, hexUID(uid.Admin_C_PIN_SIDRow)+hexUID(uid.OpalGet)), hexNotAuthorized)
+}
+
+// TestSPWithoutTables invokes methods in a session to an SP without
+// tables, as the Locking SP is before step 2e, though no StartSession
+// opens such a session: every method fails with NOT_AUTHORIZED, GetACL
+// included, as the SP has neither an AccessControl table nor a MethodID
+// table.
+//
+// Ref: Core Spec §5.1.5.2; §5.3.3.13.
+func TestSPWithoutTables(t *testing.T) {
+	tp := newTPer(t)
+	tp.sessions = append(tp.sessions, &session{comID: 0x1000, tsn: 4096, hsn: 1, sp: tp.findSP(uid.LockingSP)})
+	for _, call := range []string{
+		methodCall(uid.Base_AccessControlTable, uid.OpalGetACL, hexUID(uid.InvokeIDThisSP)+hexUID(uid.OpalAuthenticate)),
+		methodCall(uid.Base_MethodIDTable, uid.OpalNext, ""),
+		hexGetMSIDPIN,
+	} {
+		invoke(t, tp, call, hexNotAuthorized)
+	}
+}

@@ -369,20 +369,28 @@ func (t *TPer) sessionData(s *session, data []byte) ([]byte, bool, error) {
 // SP's AccessControl table permits it to the session, whatever its
 // parameters: the AccessControl table has no association for methods
 // that the SP does not have, nor for objects that do not exist (TCG
-// Storage Opal Family Test Cases v1.02, ETC-10, ETC-11). A method that
-// the SP permits but the TPer does not implement yet fails the same way.
+// Storage Opal Family Test Cases v1.02, ETC-10, ETC-11). GetACL, which
+// has no association, checks the access control of the association that
+// it reads. A method that the SP permits but the TPer does not implement
+// yet fails with NOT_AUTHORIZED as well.
 //
 // The caller holds t.mu.
 //
 // Ref: Core Spec §3.2.4.2; §5.1.5.2 "NOT_AUTHORIZED"; §5.3.4.3.
 func (t *TPer) sessionMethod(s *session, c call) ([]byte, error) {
-	g, ok := t.authorize(s, c.invokingID, uid.MethodID(c.methodID))
+	methodID := uid.MethodID(c.methodID)
+	if methodID == uid.OpalGetACL {
+		return t.getACL(s, c)
+	}
+	g, ok := t.authorize(s, c.invokingID, methodID)
 	if !ok {
 		return methodResponse(method.StatusNotAuthorized)
 	}
-	switch uid.MethodID(c.methodID) {
+	switch methodID {
 	case uid.OpalGet:
 		return t.get(s, c, g)
+	case uid.OpalNext:
+		return t.next(s, c)
 	default:
 		return methodResponse(method.StatusNotAuthorized)
 	}
