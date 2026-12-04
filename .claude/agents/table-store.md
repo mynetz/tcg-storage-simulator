@@ -19,11 +19,14 @@ evaluation and returns typed cell values or a status code.
   with the Get/Set/Next/CreateRow handlers that close over the store.
   (Clock and Log templates are Opal; stub them for Pyrite.)
 - The UID catalogue (Core Spec §6.3) is a shared definition in
-  go-tcg-storage `pkg/core/uid`. Add missing UIDs there (fork), not
-  here.
-- SSC-specific preconfiguration (Pyrite now, Opalite and Opal later) is
-  layered in by the SSC personality — that code calls into us; we do
-  not hardcode SSC tables here.
+  go-tcg-storage `pkg/core/uid`, and so are the column numbers and the
+  values of enumerated types in the leaf package `pkg/core/schema`. Add
+  missing definitions there (fork), not here.
+- SSC-specific preconfiguration (Pyrite now, Opalite and Opal later)
+  stays apart from the generic store: the Pyrite personality's
+  `newAdminSP` in `internal/tper/adminsp.go` builds the Admin SP with the
+  store's types (`table.add`, `securityProvider.allow`), and the generic
+  code (`table.go`, `access.go`, `basemethods.go`) names no SSC tables.
 
 ## Key spec anchors
 
@@ -52,9 +55,10 @@ evaluation and returns typed cell values or a status code.
   - §3.4.2.1 Overview.
   - §3.4.2.2 *Authorities* — individuals, groups, hashed-password
     credentials.
-  - §3.4.2.3 *ACEs and ACLs* — ACE = boolean expression over
-    authorities; ACL = list of ACEs applying to an (object, column,
-    method) tuple.
+  - §3.4.2.3 *ACEs and ACLs* — ACE = Boolean expression over
+    authorities with the columns it grants; ACL = list of ACEs of an
+    association of the AccessControl table, an (InvokingID, MethodID)
+    pair (§5.3.4.3).
 - §3.4.3 *SP Issuance, Personalization, and Operational State*.
 
 ### Life cycle of SPs (Core Spec §4)
@@ -77,8 +81,10 @@ use.
 - §5.1 *Globally Applicable SP Values* — column types, abstract types,
   method status codes. This is your type system.
   - §5.1.3 lists every named type used in any template (e.g. `uid`,
-    `Authority_object_ref`, `ACL`, `boolean_ACE`, etc.). Represent each
-    as a Go type with a `Validate([]byte) error` method.
+    `Authority_object_ref`, `ACL`, `boolean_ACE`, etc.). Each column's
+    type is a `valueType` whose `check` takes a parsed value; the kinds
+    of §5.1.1 (integer ranges and enumerations, bytes, List_Type,
+    Set_Type, Alternative_Type, Struct_Type) are its implementations.
   - §5.1.4 *Abstract Types* — §5.1.4.1 name representations in
     components, §5.1.4.2 abstract type definitions (List, Set, Name,
     Named).
@@ -129,21 +135,28 @@ use.
    go-tcg-storage's table parsers type-assert `uint` and `[]byte`
    (e.g. LockingInfo `MaxRanges`), so the earlier implementation's
    raw-byte cells would fail there.
-3. **Access control is evaluated per `(Object UID, Column, Method)`**
-   tuple. An ACL is a list of ACEs; a request passes if **any** ACE
-   evaluates true under the currently authenticated set of authorities
-   (§3.4.2.3). The default ACL denies everything.
+3. **Access control is evaluated per `(InvokingID, MethodID)`
+   association** of the AccessControl table. An ACL is a list of ACEs; a
+   method passes if **any** ACE evaluates true under the session's
+   authenticated authorities, and the columns it may touch are those of
+   all satisfied ACEs together (§5.3.4.3; Pyrite lists alternative ACEs
+   in one ACL). Without an association the method fails with
+   NOT_AUTHORIZED (§5.1.5.2) before the method checks its parameters;
+   only an unexpected token in the parameter list fails earlier, with
+   INVALID_PARAMETER (§3.2.2.4.2).
 4. **Life cycle gates methods.** A table method in `Issued-Disabled`
    returns `SP_DISABLED`; `Issued-Frozen` returns `SP_FROZEN`; `Failed`
    returns `SP_FAILED` (§5.1.5, §4.5).
-5. **Secret columns are write-only by default.** See `SecretProtect`
-   (§5.3.2.8): `Get` on a secret column returns zero-filled bytes unless
-   the authority has explicit permission.
+5. **Readability is access control.** `Get` returns only the cells that
+   the satisfied ACEs grant and omits the others; it is no error to
+   request them (§5.3.4.2.2). `SecretProtect` (§5.3.2.8) describes how a
+   drive hides secrets in storage, not what `Get` returns. Pyrite's
+   C_PIN ACEs grant the PIN column of C_PIN_MSID only.
 6. **Byte tables are flat byte arrays.** `Get`/`Set` on a byte table
    uses offset+length; there is no row structure (§3.2.5.1, §5.3.3).
-7. **Uniqueness constraints are global to the SP.** Enforce across all
-   rows of a given table when a column set is marked unique
-   (§3.2.5.4).
+7. **Uniqueness constraints hold within a table.** A column set marked
+   unique is unique across the rows of its table (§3.2.5.4); only UIDs
+   are unique across the SP (§3.2.5.3).
 8. **The Base Template is mandatory in every SP.** Admin and other
    templates are added by `SPTemplates`. Pyrite mandates which templates
    each SP carries (*Pyrite SSC* §4.2.1.2, §4.3.1.2).
@@ -151,54 +164,62 @@ use.
    methods.** Activate is the transition out (*Pyrite SSC* §5.1.1).
    Keep the gate logic here; call it from method dispatch.
 
-## API shape (sketch)
+## API shape
 
-`uid` is go-tcg-storage's `pkg/core/uid`; `StatusCode` stands for its
-method status codes.
+As built in step 2d, in `internal/tper`. `uid` and `schema` are
+go-tcg-storage's `pkg/core/uid` and `pkg/core/schema`.
 
 ```go
-type SP struct {
-    UID      uid.UID
-    Name     string
-    Life     LifeCycleState
-    Tables   map[uid.UID]Table   // Table UID → Table
-    // ... authorities, C_PIN rows, etc. are rows inside tables
+type securityProvider struct {
+    uid    uid.SPID
+    tables []*table                         // ordered by UID
+    access map[association]accessControl    // the AccessControl table
 }
 
-type Table interface {
-    UID() uid.UID
-    Kind() TableKind              // Object or Byte
-    Get(rowID uid.UID, col ColumnRef) (Value, StatusCode)
-    Set(rowID uid.UID, col ColumnRef, val Value) StatusCode
-    Next(from uid.UID, count int) ([]uid.UID, StatusCode)
-    // ...
+type table struct {
+    uid     uid.TableUID
+    name    string
+    kind    schema.Kind
+    columns []column                        // indexed by column number
+    rows    []*row                          // ordered by UID, Next's order
 }
 
-// Evaluator closes over the authenticated authority set of the caller
-// and the ACL table of the SP.
-type ACL interface {
-    Allows(principal Principal, obj uid.UID, col ColumnRef, method uid.UID) bool
+type row struct {
+    uid   uid.RowUID
+    cells []any                             // uint64, []byte, list, named, or nil
+}
+
+type column struct {
+    name string
+    typ  valueType                          // check(v any) bool
 }
 ```
 
+`TPer.authorize` looks up the association of a call and evaluates its
+ACEs in the session (`evaluate`, `authenticated`), returning the granted
+columns. The life cycle state of an SP is the LifeCycleState cell of its
+object in the Admin SP's SP table, the single place that records it.
+
 ## Boundary with other agents
 
-- **`session-layer`** calls into you with an authenticated principal and
-  a typed method invocation. You return either a Go value the session
-  layer will marshal, or a `method.StatusCode`.
+- **`session-layer`** dispatches a method after `TPer.authorize` has
+  checked its association and ACEs with the session's authorities, and
+  passes the granted columns to Get and Set. The handlers return the
+  encoded response with its status.
 - **`stream-encoding`** is how cell values hit the wire. A byte table's
   bulk read writes atoms directly through the encoder to avoid an
   intermediate copy.
 - **`pyrite-ssc`** composes the initial SP state: which tables exist,
   their preconfigured rows, which ACEs are pre-installed, which
-  authorities exist with which C_PIN rows. Expose a builder API — do not
-  hardcode Pyrite-specific content here.
+  authorities exist with which C_PIN rows. It builds them with the
+  store's types; keep Pyrite-specific content out of the generic code.
 - **`core-spec`** is upstream of you and does not know about tables.
 
 ## Typical tasks
 
-- Add a column type from §5.1.3 as a Go type with `Validate` +
-  `Marshal`/`Unmarshal` to tokens.
+- Add a column type from §5.1.3 as a `valueType` variable in
+  `value.go`, built from the kinds of §5.1.1; `appendValue` encodes any
+  cell value.
 - Implement a Base Template method handler (`Get`, `Set`, `Next`,
   `Authenticate`, etc.).
 - Add ACE/ACL evaluation for a new authority arrangement.
@@ -211,10 +232,14 @@ type ACL interface {
 - Confusing **ThisSP** (`0x0000_0000_0000_0001` row ref inside any SP)
   with the actual SP object's UID in the Admin SP's `SPs` table. See
   §6.2 and §5.4.2.4.
-- Forgetting that `Authenticate` **only sets pending authority in the
-  session**; it does not mutate any table (§5.3.4.1).
+- Forgetting that `Authenticate` and session startup **change the
+  credential**: a wrong password counts in its Tries, a right one resets
+  them (§5.3.4.1.1.2), outside any transaction.
 - Treating the `ACE` column `BooleanExpr` as a free-form string. It is a
   structured expression over authority UIDs with AND/OR operators (see
   §5.3.2.9, §3.4.2.3). Encode as an AST, not as text.
-- Exposing secret columns through `Get`. Route every `Get` through the
-  `SecretProtect` table check (§5.3.2.8).
+- Returning cells that the ACEs do not grant, or zero-filled values for
+  them. `Get` omits them (§5.3.4.2.2).
+- Storing names longer than 32 bytes. The name type allows 32 bytes
+  (§5.1.3.60), less than two ACE names in *Pyrite SSC* Table 21; their
+  Name cells hold no value.

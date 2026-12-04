@@ -104,7 +104,7 @@ func TestVerifyComIDValid(t *testing.T) {
 func TestVerifyComIDValidAssociated(t *testing.T) {
 	p := Pyrite()
 	p.NumComIDs = 2
-	tp, err := New(p)
+	tp, err := New(p, &countingReader{})
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}
@@ -133,7 +133,7 @@ func TestVerifyComIDValidAssociated(t *testing.T) {
 func TestStackResetSessions(t *testing.T) {
 	p := Pyrite()
 	p.NumComIDs = 2
-	tp, err := New(p)
+	tp, err := New(p, &countingReader{})
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}
@@ -210,7 +210,7 @@ func TestStackReset(t *testing.T) {
 func TestStackResetSyncStack(t *testing.T) {
 	p := Pyrite()
 	p.NumComIDs = 2
-	tp, err := New(p)
+	tp, err := New(p, &countingReader{})
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}
@@ -301,7 +301,7 @@ func TestUnknownRequestCode(t *testing.T) {
 func TestLatestRequest(t *testing.T) {
 	p := Pyrite()
 	p.NumComIDs = 2
-	tp, err := New(p)
+	tp, err := New(p, &countingReader{})
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}

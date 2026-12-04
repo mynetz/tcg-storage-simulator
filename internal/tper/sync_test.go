@@ -236,7 +236,7 @@ func TestComPacketSendTransferLength(t *testing.T) {
 	for _, size := range []uint32{2048, 4096} {
 		p := Pyrite()
 		p.MaxComPacketSize = size
-		tp, err := New(p)
+		tp, err := New(p, &countingReader{})
 		if err != nil {
 			t.Fatalf("New: %v", err)
 		}

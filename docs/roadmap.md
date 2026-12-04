@@ -129,9 +129,9 @@ as well as with the Go tests; the Gate column names both.
 | 2a ComID management | VERIFY_COMID_VALID and STACK_RESET on the static ComIDs; GET_COMID and TPER_RESET rejected; security protocol 0x02 in `pkg/simulator`'s supported list | ComID management payloads (*Core Spec* §3.3.4.3.1, §3.3.4.7) | `core.IsComIDValid` and `core.StackReset` on the base ComID; `tcgsdiag` and `sedlockctl` reset its stack before their control session |
 | 2b Control session | ComPacket handling, synchronous IF-RECV, Properties | Exported packet headers (finding 5), hardened token decoder (finding 4), status codes; socket statuses for the TPer Error IDs of SIIS | `core.NewControlSession`; the control session checks of `tcgsdiag` |
 | 2c Sessions | StartSession and SyncSession, End of Session, CloseSession on aborts | Named optional parameters of the Session Manager methods, method responses | `ControlSession.NewSession`, `Session.Close`; the session checks of `tcgsdiag` |
-| 2d Admin SP | Typed tables, C_PIN (MSID, SID), Get, Set, Next, Authenticate, access control | UIDs for tables, rows and columns | Read the MSID, authenticate as SID, take ownership; the Admin SP checks of `tcgsdiag` |
+| 2d Admin SP | Typed tables of the Admin SP; Get, Set, Next, GetACL, Authenticate and Random; access control; authentication at StartSession; TPER_RESET once TPerInfo enables it | UIDs of the Admin SP's tables and objects; column numbers and enumerations in a leaf package; the optional parameters of the table and SP methods | Read the MSID, authenticate as SID, take ownership; the Admin SP checks of `tcgsdiag`; `gosedctl initial-setup` up to Activate, `gosedctl reset-sid` |
 | 2e Locking SP | Activate, life cycle, Locking table (global range), LockingInfo, Level 0 locking bits | — | `locking.Initialize`, lock and unlock the global range; `gosedctl initial-setup`, `sedlockctl list`, `lock-all` and `unlock-all` |
-| 2f Mandatory feature sets | Revert, RevertSP, PSID revert, Block SID, DataStore, Random | Block SID descriptor | Revert flows; `gosedctl reset-sid`, `revert-tper` and `revert-noerase`; a complete `tcgsdiag` run |
+| 2f Mandatory feature sets | Revert, RevertSP, PSID revert, Block SID, DataStore | Block SID descriptor | Revert flows; `gosedctl revert-tper` and `revert-noerase`; a complete `tcgsdiag` run |
 | 2g Shadow MBR | MBRControl and MBR tables | — | `LockingSP.SetMBRDone`, MBR reads and writes; `gosedctl load-pba`, `sedlockctl mbrdone` and `read-mbr` |
 
 ### Step 2.0: Simulation target
@@ -394,6 +394,129 @@ Open beyond this step:
   host panics on a status list without values and on a CloseSession
   with fewer than two parameters, and after `ErrTPerClosedSession` it
   keeps the session, so a later `Close` times out.
+
+### Step 2d: Admin SP
+
+The Admin SP describes the TPer and its SPs and holds the credentials of
+the TPer's owner (*Core Spec* §5.4; *Pyrite SSC* §4.2). Hosts read its
+tables with Get and Next, change the SID authority's password with Set,
+and authenticate as SID with the Authenticate method or at StartSession.
+Access control decides which authorities may invoke which method on
+which object (*Core Spec* §3.4.2, §5.3.4.3).
+
+go-tcg-storage:
+
+- The UIDs of the Admin SP's tables and preconfigured objects, of its
+  ACEs and the Admins class authority, and of the two types whose half
+  UIDs name the options of an ACE's Boolean expression (*Core Spec*
+  §5.1.2, Table 240; *Pyrite SSC* Tables 16 to 31).
+- A leaf package with the column numbers of the Admin SP's tables and
+  the enumerated types that their columns hold, such as the life cycle
+  states, with the names that the specifications give their values.
+  `pkg/core/table` takes its column numbers and life cycle states from
+  it, so that hosts and TPers share one definition.
+- The numbers that name the components of a cell_block and the optional
+  parameters of Set, Next, Authenticate and Random (*Core Spec*
+  §5.1.4.2.3, §5.3.3, §5.6.4.1).
+
+Simulator:
+
+- Typed tables: a table has the columns of its description in the
+  specifications, each with its type, and its rows hold typed values.
+  Set checks values against the types of their columns.
+- The Admin SP in its Original Factory State: the tables that Pyrite
+  requires, preconfigured as *Pyrite SSC* Tables 16 to 31 show, and its
+  access control: the AccessControl associations and the ACEs that they
+  name.
+- Get and Set on objects, Next on tables, GetACL, and Authenticate and
+  Random on the SP (*Core Spec* §5.3.3, §5.6.4.1). A method without an
+  AccessControl association, or whose ACEs the session's authorities do
+  not satisfy, fails with NOT_AUTHORIZED (§5.1.5.2). Get returns the
+  columns that the satisfied ACEs grant; Set fails unless they grant
+  every column it changes (§5.3.4.2).
+- Authentication of password authorities, with the HostSigningAuthority
+  and HostChallenge of StartSession and with Authenticate, counting
+  failed attempts against the credential's TryLimit (§5.3.4.1).
+- TPER_RESET once SID enables it in TPerInfo: it aborts all sessions and
+  resets the synchronous protocol stacks of all ComIDs (*Pyrite SSC*
+  §3.2.3, §4.2.3.1).
+
+Decided for this step:
+
+- The Admin SP has every table that Pyrite requires (*Pyrite SSC*
+  §4.2.1). Random moves here from step 2f, because the Admin SP checks of
+  `tcgsdiag` call it, and so does the Set of ActiveDataRemovalMechanism,
+  which the TCG test cases SPF-20 and ETC-23 exercise. Activate and
+  Revert arrive with their flows in steps 2e and 2f, together with their
+  rows in the MethodID and AccessControl tables and ACE_SP_SID. Pyrite
+  requires that ACE of a TPer that supports Activate or Revert, and so of
+  every Pyrite TPer, as Revert on the Admin SP is mandatory (*Pyrite SSC*
+  §5.1.2.1); until then the Admin SP lacks it with the methods. The PSID
+  authority and its credential arrive with the PSID revert in step 2f.
+- The rows that Pyrite marks optional are left out: the Admin SP's Admin1
+  to AdminXX authorities and credentials and the ACEs that only they
+  use. The TCG test case UCT-15 does not apply then.
+- Pyrite leaves the cells of some columns undefined, (N), and lets Get
+  omit them (*Pyrite SSC* §1.7, Table 2). These cells hold no value, and
+  Get omits them. The names that Pyrite prints are returned, except two
+  ACE names that exceed the 32 bytes of the name type (*Core Spec*
+  §5.1.3.60): the Name cells of ACE_TPerInfo_Set_ProgrammaticResetEnable
+  and ACE_DataRemovalMechanism_Set_ActiveDataRemovalMechanism hold no
+  value.
+- The values that Pyrite leaves to the vendor are profile options:
+  - The MSID, "TCG-STORAGE-SIMULATOR-MSID", which C_PIN_SID's PIN starts
+    with. Its 26 bytes are within the 32 of the password type and above
+    the 16 that `gosedctl reset-sid` requires of a PIN.
+  - The TryLimit of C_PIN_SID, 0 for no limit, so that hosts trying
+    passwords never lock SID out. The TCG test cases SPF-03 to SPF-05
+    then do not apply to SID.
+  - The GUDID, 02 23 00 08 55 25 40 00 00 00 00 01: the NAA IEEE
+    Registered format of *Core Spec* Table 212 with the company ID
+    52-54-00, which the IEEE has not assigned and which QEMU uses for the
+    EUI-64 of its emulated NVMe namespaces. It identifies the simulator
+    with the emulator that stage 3 puts in front of it, without claiming
+    a vendor's company ID.
+  - The ActiveDataRemovalMechanism of the Original Factory State is the
+    profile's first supported mechanism, and the Base template counts
+    two instances of at most two, the Admin SP and the Locking SP.
+- Checks run in this order: the tokens of the parameter list, an
+  unexpected one failing with INVALID_PARAMETER (*Core Spec*
+  §3.2.2.4.2); the AccessControl association and its ACEs
+  (NOT_AUTHORIZED); the parameters of the method (INVALID_PARAMETER);
+  the columns; then the values. §5.1.5.2 makes NOT_AUTHORIZED a SHALL for
+  an unsatisfied ACL, and the TCG test cases ETC-10 and ETC-11 expect it
+  for objects that do not exist, which have no association.
+- Get with an ACL that is satisfied but grants only some of the requested
+  columns succeeds with those columns, as the TCG test case ETC-10
+  expects. Set of a value outside its column's type fails with
+  INVALID_PARAMETER (*Core Spec* §5.1.5.11; ETC-17), and so does an
+  ActiveDataRemovalMechanism that the profile does not support (*Pyrite
+  SSC* §4.2.6.1.2; ETC-23).
+- Authenticate fails with INVALID_PARAMETER for an authority that does
+  not exist or is a class, and returns False for a disabled authority, a
+  wrong password, and an authority beyond MaxAuthentications, which
+  counts Anybody (*Core Spec* §5.3.4.1.2.1, §5.3.4.1.14.1). StartSession
+  fails with NOT_AUTHORIZED in the cases that return False. A locked-out
+  credential fails both with AUTHORITY_LOCKED_OUT, which the TCG test
+  case SPF-03 expects of StartSession. Tries counts wrong passwords only,
+  and a missing Proof is an empty password.
+- Random returns up to 32 bytes, the count that Pyrite requires
+  (*Pyrite SSC* §4.2.9.1); a larger count and the unsupported BufferOut
+  fail with INVALID_PARAMETER. The core takes its random source from the
+  front end, as the [dependency rules](../CONTRIBUTING.md#dependency-rules)
+  require; `pkg/simulator` and `tper-emu` pass `crypto/rand`.
+- A TPER_RESET with a transfer length of 0, which *Pyrite SSC* Table 11
+  forbids, fails with "Other Invalid Command Parameter". Its effects on
+  locking ranges and the shadow MBR follow in steps 2e and 2g, and it
+  leaves the Tries of credentials alone, which only a power cycle resets
+  (*Core Spec* §5.3.4.1.1.2).
+
+Open beyond this step:
+
+- go-tcg-storage names the Locking SP's C_PIN_Admin1,
+  00 00 00 0B 00 01 00 01, `uid.Admin_C_PIN_Admin1Row`; the Admin SP's
+  optional C_PIN_Admin1 is 00 00 00 0B 00 00 02 01 (*Pyrite SSC* Tables
+  23 and 39). Step 2e, which needs the Locking SP's, settles the name.
 
 ### Facts checked against the specifications
 

@@ -6,11 +6,12 @@ side of the TCG Storage protocol stack, so that host software, first of all
 can be developed and tested without real hardware. Later, the same TPer core
 runs as an external emulator behind QEMU's emulated NVMe controller.
 
-> **Status:** rework in progress. Stage 1 and steps 2.0 to 2c are done:
+> **Status:** rework in progress. Stage 1 and steps 2.0 to 2d are done:
 > go-tcg-storage discovers the simulator as a Pyrite SSC 2.01 drive, in
 > its tests and, through `tper-emu`, with its command-line tools,
 > verifies and resets its statically allocated ComIDs, opens control
-> sessions on them, and opens and closes sessions to the Admin SP. See
+> sessions on them, opens sessions to the Admin SP, reads its tables and
+> takes ownership of the drive as SID. See
 > [docs/roadmap.md](docs/roadmap.md) for the stages, and
 > [CONTRIBUTING.md](CONTRIBUTING.md) for the rules every change follows.
 

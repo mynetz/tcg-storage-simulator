@@ -17,11 +17,12 @@ core on a UNIX socket, and go-tcg-storage's command-line tools reach it
 through `drive.Open`; `task gate` runs them against it. Step 2a added
 ComID management on the statically allocated ComIDs, step 2b their
 control sessions: the synchronous protocol on security protocol 0x01 and
-the Properties method, and step 2c regular sessions: StartSession, End
-of Session, and CloseSession when the TPer aborts a session. The earlier
-implementation on
-`wip/phase-1-pyrite-ssc` is reference material: port from it
-selectively, never build on it.
+the Properties method, step 2c regular sessions: StartSession, End of
+Session, and CloseSession when the TPer aborts a session, and step 2d
+the Admin SP: typed tables under access control, password
+authentication, Get, Set, Next, GetACL, Authenticate and Random, and
+TPER_RESET. The earlier implementation on `wip/phase-1-pyrite-ssc` is
+reference material: port from it selectively, never build on it.
 
 ## Design inspiration: google/go-tpm
 

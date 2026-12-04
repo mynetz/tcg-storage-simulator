@@ -88,10 +88,13 @@ Therefore:
   identically across all atom widths.
 - Minimality: smallest atom that fits is produced on encode.
 - Golden: method-call traces from the *Opal App Note*, such as
-  StartSession (Table 11), SyncSession (Table 4) and End of Session
-  (Tables 6 and 7), stored as hex with `// Ref:`. The *Opal Test Cases*
-  give the expected responses where the specifications leave them open,
-  such as INVALID_PARAMETER for StartSession to an inactive SP (ETC-20).
+  StartSession (Table 11), SyncSession (Table 4), End of Session
+  (Tables 6 and 7) and Get of the MSID (Tables 9 and 10), stored as hex
+  with `// Ref:`. The *Opal Test Cases* give the expected responses where
+  the specifications leave them open, such as INVALID_PARAMETER for
+  StartSession to an inactive SP (ETC-20), NOT_AUTHORIZED for Get on an
+  object that does not exist (ETC-10), and AUTHORITY_LOCKED_OUT for
+  StartSession with a locked credential (SPF-03).
 
 ### Interface layer and drive seam
 

@@ -26,6 +26,7 @@ package main
 
 import (
 	"context"
+	"crypto/rand"
 	"errors"
 	"flag"
 	"fmt"
@@ -83,7 +84,7 @@ func main() {
 // an emulator that was killed makes listening fail; it is not removed
 // here, because another emulator may still be serving it.
 func listenAndServe(ctx context.Context, path string, log *slog.Logger) error {
-	t, err := tper.New(tper.Pyrite())
+	t, err := tper.New(tper.Pyrite(), rand.Reader)
 	if err != nil {
 		return err
 	}

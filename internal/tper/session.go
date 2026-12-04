@@ -7,6 +7,7 @@ import (
 	"slices"
 
 	"github.com/open-source-firmware/go-tcg-storage/pkg/core/method"
+	"github.com/open-source-firmware/go-tcg-storage/pkg/core/schema"
 	"github.com/open-source-firmware/go-tcg-storage/pkg/core/stream"
 	"github.com/open-source-firmware/go-tcg-storage/pkg/core/uid"
 )
@@ -33,6 +34,9 @@ type session struct {
 	tsn, hsn uint32
 	// sp is the SP that the session is open to.
 	sp *securityProvider
+	// authorities holds the individual authorities that the session has
+	// authenticated, besides Anybody, which every session has.
+	authorities []uid.AuthorityObjectUID
 }
 
 // sessionManager runs the Session Manager method in the data of a Data
@@ -143,6 +147,9 @@ func (t *TPer) startSession(comID uint16, c call) ([]byte, error) {
 		return syncSession(hsn, 0, status)
 	}
 	s := &session{comID: comID, tsn: t.newTSN(comID), hsn: uint32(hsn), sp: t.findSP(args.spid)}
+	if args.authority != nil && *args.authority != uid.AuthorityAnybody {
+		s.authorities = []uid.AuthorityObjectUID{*args.authority}
+	}
 	t.sessions = append(t.sessions, s)
 	return syncSession(hsn, s.tsn, method.StatusSuccess)
 }
@@ -227,25 +234,37 @@ func parseStartSession(params list) (startSessionArgs, method.Status) {
 //     INVALID_PARAMETER (Opal Family Test Cases v1.02, ETC-20).
 //   - A session while maxSessions are open fails with
 //     NO_SESSIONS_AVAILABLE.
-//   - A session that names a HostSigningAuthority other than Anybody
-//     fails with NOT_AUTHORIZED, because the TPer has no credentials to
-//     authenticate others yet. Anybody needs none, and the TPer ignores a
-//     HostChallenge for it (Core Spec §5.3.4.1.2.1).
+//   - The HostSigningAuthority is authenticated with the HostChallenge as
+//     its password. An authority that the SP does not have, or a class,
+//     fails with INVALID_PARAMETER; a locked-out credential with
+//     AUTHORITY_LOCKED_OUT, which the TCG test case SPF-03 expects; and a
+//     wrong password or a disabled authority with NOT_AUTHORIZED. Anybody
+//     needs no password, and the TPer ignores a HostChallenge for it, or
+//     without a HostSigningAuthority (Core Spec §5.3.4.1.2.1).
 //
 // The caller holds t.mu.
 //
-// Ref: Core Spec §3.3.7.1; §5.1.5.2, §5.1.5.7, §5.1.5.11; §5.2.3.1;
-// §5.3.4.1.5; Pyrite SSC v2.01 §4.1.1.2; §5.2.2.1.
+// Ref: Core Spec §3.3.7.1; §5.1.5.2, §5.1.5.7, §5.1.5.11, §5.1.5.15;
+// §5.2.3.1; §5.3.4.1.4; §5.3.4.1.5; §5.3.4.1.10; Pyrite SSC v2.01
+// §4.1.1.2; §5.2.2.1.
 func (t *TPer) admitSession(args startSessionArgs) method.Status {
 	sp := t.findSP(args.spid)
 	switch {
 	case !args.write:
 		return method.StatusInvalidParameter
-	case sp == nil || sp.lifeCycle != manufactured:
+	case sp == nil || t.lifeCycle(sp) != schema.LifeCycleStateManufactured:
 		return method.StatusInvalidParameter
 	case len(t.sessions) >= maxSessions:
 		return method.StatusNoSessionsAvailable
-	case args.authority != nil && *args.authority != uid.AuthorityAnybody:
+	case args.authority == nil:
+		return method.StatusSuccess
+	}
+	switch sp.authenticate(*args.authority, args.challenge, true) {
+	case authInvalid:
+		return method.StatusInvalidParameter
+	case authLockedOut:
+		return method.StatusAuthorityLockedOut
+	case authFailed:
 		return method.StatusNotAuthorized
 	}
 	return method.StatusSuccess
@@ -361,13 +380,41 @@ func (t *TPer) sessionData(s *session, data []byte) ([]byte, bool, error) {
 // Returns the tokens of the response, or an error of go-tcg-storage's
 // encoder, which would be a bug.
 //
-// The SPs have no tables and methods yet, so no row of an AccessControl
-// table grants a method, and every method fails with NOT_AUTHORIZED and
-// an empty result list. Steps 2d and 2e add them.
+// A method fails with NOT_AUTHORIZED and an empty result list unless the
+// SP's AccessControl table permits it to the session, whatever its
+// parameters: the AccessControl table has no association for methods
+// that the SP does not have, nor for objects that do not exist (TCG
+// Storage Opal Family Test Cases v1.02, ETC-10, ETC-11). GetACL, which
+// has no association, checks the access control of the association that
+// it reads. A method that the SP permits but the TPer does not implement
+// yet fails with NOT_AUTHORIZED as well.
 //
-// Ref: Core Spec §3.2.4.2; §5.1.5.2 "NOT_AUTHORIZED".
-func (t *TPer) sessionMethod(_ *session, _ call) ([]byte, error) {
-	return methodResponse(method.StatusNotAuthorized)
+// The caller holds t.mu.
+//
+// Ref: Core Spec §3.2.4.2; §5.1.5.2 "NOT_AUTHORIZED"; §5.3.4.3.
+func (t *TPer) sessionMethod(s *session, c call) ([]byte, error) {
+	methodID := uid.MethodID(c.methodID)
+	if methodID == uid.OpalGetACL {
+		return t.getACL(s, c)
+	}
+	g, ok := t.authorize(s, c.invokingID, methodID)
+	if !ok {
+		return methodResponse(method.StatusNotAuthorized)
+	}
+	switch methodID {
+	case uid.OpalGet:
+		return t.get(s, c, g)
+	case uid.OpalSet:
+		return t.set(s, c, g)
+	case uid.OpalNext:
+		return t.next(s, c)
+	case uid.OpalAuthenticate:
+		return t.authenticateMethod(s, c)
+	case uid.OpalRandom:
+		return t.randomMethod(c)
+	default:
+		return methodResponse(method.StatusNotAuthorized)
+	}
 }
 
 // methodResponse encodes the response to a method invoked within a

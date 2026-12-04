@@ -143,8 +143,8 @@ preconfiguration in the spec:
   - §4.3.5.4 `MBR` (MBR O) — byte table.
 - §4.3.6 Locking Template Methods.
 - §4.3.7 Non-Template Tables: §4.3.7.1 **DataStore** (M) — a byte
-  table. Pyrite requires at least one DataStore table; a single row of
-  modest size is fine for the simulator.
+  table of at least 0x00020000 rows, 128 KiB (Table 34 of the Locking
+  SP's Table table).
 
 ### Pyrite SSC-Specific Methods (§5.1)
 
@@ -192,10 +192,12 @@ All are SP-level methods; `pyrite-ssc` registers them with the
 
 1. **`C_PIN_SID` is preconfigured to the value of `C_PIN_MSID` at
    manufacture.** MSID is printed on the drive in reality; the
-   simulator exposes it via a constructor option. Activate/Revert
-   behaviour relative to `C_PIN_SID` follows §5.1.1.2 / §5.1.2.2.1.
-2. **The Locking SP starts Manufactured-Inactive.** All Locking-SP
-   methods return `SP_DISABLED` until Activate succeeds.
+   simulator takes it from the profile, `tper.Profile.MSID`. Activate
+   and Revert behaviour relative to `C_PIN_SID` follows §5.1.1.2 and
+   §5.1.2.2.1.
+2. **The Locking SP starts Manufactured-Inactive.** Sessions cannot be
+   opened to it until Activate succeeds (§5.2.2.1); StartSession fails
+   with INVALID_PARAMETER, as the TCG test case ETC-20 expects.
 3. **Revert from the Admin SP closes every session on the target SP
    and resets all of its tables to OFS** (*Pyrite SSC* §5.1.2.2).
 4. **RevertSP on the Locking SP self-closes the invoking session** once
@@ -211,27 +213,34 @@ All are SP-level methods; `pyrite-ssc` registers them with the
    DataRemovalMechanism table** in the Admin SP (§4.2.6.1). A Revert
    chooses one of the active mechanisms per the table's
    `ActiveDataRemovalMechanism` row.
+9. **Cells that Pyrite leaves undefined, (N), hold no value**, and Get
+   omits them (§1.7, Table 2). The objects that Pyrite marks optional,
+   (O), such as the Admin SP's Admin1 to AdminXX, are left out. Rows
+   that only Activate or Revert need, such as ACE_SP_SID, arrive with
+   those methods.
 
-## Preconfiguration builder (sketch)
+## Preconfiguration
+
+As built in step 2d: `newAdminSP` in `internal/tper/adminsp.go` builds
+the Admin SP from the profile, table by table as *Pyrite SSC* Tables 16
+to 31 show them, and fills its AccessControl table from Table 20. The
+profile, `tper.Profile`, holds the values that Pyrite leaves to the
+vendor:
 
 ```go
-// Apply returns a table-store builder that populates the TPer with
-// Pyrite SSC 2.01 required state: Admin SP + Locking SP, their tables,
-// preconfigured rows, ACEs, C_PIN_SID=C_PIN_MSID, MBR shadow table if
-// opt-in, DataStore table, DataRemovalMechanism row(s).
-//
-// Reference: TCG Storage Pyrite SSC v2.01 §4, §5.
-func Apply(opts Options) Builder { ... }
-
-type Options struct {
-    MSID          []byte          // default random 32 bytes
-    BaseComID     uint16
-    NumComIDs     uint16
-    EnableMBR     bool
-    DataStoreSize int
-    DataRemoval   DataRemovalConfig
+type Profile struct {
+    BaseComID, NumComIDs     uint16                       // Table 6
+    MaxComPacketSize         uint32                       // Table 15
+    MaxResponseComPacketSize uint32                       // Table 15
+    DataRemovalMechanisms    feature.DataRemovalMechanism // Table 8; the first is active
+    MSID                     []byte                       // Table 23
+    SIDTryLimit              uint32                       // Table 23
+    GUDID                    [12]byte                     // Table 25
 }
 ```
+
+Shadow MBR support, the DataStore size and the PSID join it with the
+steps that need them.
 
 ## Boundary with other agents
 

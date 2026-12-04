@@ -1,7 +1,9 @@
 package tper
 
 import (
+	"errors"
 	"fmt"
+	"io"
 	"sync"
 
 	"github.com/open-source-firmware/go-tcg-storage/pkg/core/feature"
@@ -29,6 +31,8 @@ const comIDLevel0Discovery uint16 = 0x0001 // Ref: Core Spec §3.3.3, Table 26
 // they arrive, as the interface requires (SIIS v1.20 §4.7.1).
 type TPer struct {
 	profile Profile
+	// random is the source of random bytes.
+	random io.Reader
 
 	mu sync.Mutex
 	// comIDs holds the state of the statically allocated ComIDs, indexed
@@ -46,14 +50,26 @@ type TPer struct {
 //
 // Parameters:
 //   - p: the profile of the drive; see Pyrite for the default.
+//   - random: the source of the random bytes that the Random method
+//     returns, such as crypto/rand.Reader. The core takes it from the front
+//     end, so that it stays deterministic in tests.
 //
-// Returns the TPer, or an error wrapping ErrInvalidProfile if p violates
-// the SSC.
-func New(p Profile) (*TPer, error) {
+// Returns the TPer, an error wrapping ErrInvalidProfile if p violates the
+// SSC, or an error if random is nil.
+func New(p Profile, random io.Reader) (*TPer, error) {
 	if err := p.validate(); err != nil {
 		return nil, err
 	}
-	t := &TPer{profile: p, comIDs: make([]comIDState, p.NumComIDs), sps: factorySPs(), nextTSN: firstTSN}
+	if random == nil {
+		return nil, errors.New("tper: no source of randomness")
+	}
+	t := &TPer{
+		profile: p,
+		random:  random,
+		comIDs:  make([]comIDState, p.NumComIDs),
+		sps:     factorySPs(p),
+		nextTSN: firstTSN,
+	}
 	for i := range t.comIDs {
 		t.comIDs[i] = newComIDState()
 	}
@@ -116,7 +132,7 @@ func (t *TPer) IFSend(proto uint8, comID uint16, data []byte) error {
 		return t.comPacketSend(comID, st, data)
 	case ProtocolTPer:
 		if comID == comIDTPerReset {
-			return t.tperReset()
+			return t.tperReset(data)
 		}
 		st, ok := t.staticComID(comID)
 		if !ok {
