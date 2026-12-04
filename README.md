@@ -6,11 +6,11 @@ side of the TCG Storage protocol stack, so that host software, first of all
 can be developed and tested without real hardware. Later, the same TPer core
 runs as an external emulator behind QEMU's emulated NVMe controller.
 
-> **Status:** rework in progress. Stage 1 and steps 2.0 to 2b are done:
+> **Status:** rework in progress. Stage 1 and steps 2.0 to 2c are done:
 > go-tcg-storage discovers the simulator as a Pyrite SSC 2.01 drive, in
 > its tests and, through `tper-emu`, with its command-line tools,
-> verifies and resets its statically allocated ComIDs, and opens control
-> sessions on them. See
+> verifies and resets its statically allocated ComIDs, opens control
+> sessions on them, and opens and closes sessions to the Admin SP. See
 > [docs/roadmap.md](docs/roadmap.md) for the stages, and
 > [CONTRIBUTING.md](CONTRIBUTING.md) for the rules every change follows.
 
@@ -57,6 +57,8 @@ these on disk; do not silently upgrade.
 | **Opal 2.30 SSC**   | TCG Storage Security Subsystem Class: Opal                     | v2.30               |
 | **SIIS**            | TCG Storage Interface Interactions Specification               | v1.20 (referenced)  |
 | **BlockSID**        | TCG Storage Feature Set: Block SID Authentication              | v1.01 r1.00         |
+| **Opal App Note**   | TCG Storage Application Note: Encrypting Drives Compliant with Opal SSC | v1.00 r1.00 |
+| **Opal Test Cases** | TCG Storage Opal Family Test Cases Specification               | v1.02 (2026)        |
 
 The specs live locally under
 `~/Documents/Standards & Datasheets/TCG/` and are **not** redistributed with

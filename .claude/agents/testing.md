@@ -87,8 +87,11 @@ Therefore:
 - Property test: every `(kind, value)` pair encodes and decodes
   identically across all atom widths.
 - Minimality: smallest atom that fits is produced on encode.
-- Golden: method-call traces from the Core Spec (e.g. the
-  StartSession example in §5.2.3.1), stored as hex with `// Ref:`.
+- Golden: method-call traces from the *Opal App Note*, such as
+  StartSession (Table 11), SyncSession (Table 4) and End of Session
+  (Tables 6 and 7), stored as hex with `// Ref:`. The *Opal Test Cases*
+  give the expected responses where the specifications leave them open,
+  such as INVALID_PARAMETER for StartSession to an inactive SP (ETC-20).
 
 ### Interface layer and drive seam
 

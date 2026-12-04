@@ -98,8 +98,12 @@ They are go-tcg-storage's `method.Status` constants, each with its
 4. **`MaxSessions` from Properties is a hard cap** — return
    `NO_SESSIONS_AVAILABLE` when exceeded. Pyrite requires at least 1
    concurrent regular session (*Pyrite SSC* Table 15).
-5. **`CloseSession` is immediate; `EndOfSession` (0xFA) from the host is
-   equivalent.** Both free the TSN and release transaction state.
+5. **End of Session from the host ends a session; CloseSession only
+   comes from the TPer.** The TPer answers End of Session (0xFA) with its
+   own and releases the session (§3.3.7.1.5). CloseSession [HSN, TSN]
+   tells the host that the TPer aborted the session (§5.2.3.5); the TPer
+   sends it in answer to a payload with an error, never after STACK_RESET
+   (§3.3.4.7.5). Either way the TSN is free again.
 6. **A transaction stack is per-session**, once issue #10 adds
    transactions. `StartTransaction` pushes, `EndTransaction` pops with a
    commit/abort status. Nesting is allowed within the limit advertised by
@@ -126,6 +130,15 @@ unexpected tokens as §3.2.2.4.2 does. Parameters are values of `uint64`,
 `[]byte`, `list` and `named`. The Session Manager dispatches on the
 MethodID; its responses are calls of the same method, built with
 go-tcg-storage's `method.MethodCall` and `MarshalBinaryWithStatus`.
+
+Step 2c routes Packets: `comPacket` passes a Packet with TSN and HSN 0
+to `controlSession` and one that names an open session on its ComID to
+`regularSession`, and discards the rest. `sessionData` decodes the data
+of a session with `sessionTokens`, which ignores the tokens after End of
+Session, and answers End of Session, methods, and errors that abort the
+session. `sessionMethod` runs a method; it fails every method with
+NOT_AUTHORIZED until the SPs have tables. Responses are built with
+go-tcg-storage's `method.MethodResponse`.
 
 Sessions extend this towards a handler per (InvokingUID, MethodUID):
 

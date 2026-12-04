@@ -140,10 +140,10 @@ PDF before writing normative comments.
 6. **ComID validity is checked before framing.** Commands on ComIDs that
    the TPer does not serve fail at the interface level with "Other Invalid
    Command Parameter" (§3.3.3.2, §3.3.3.3; *Pyrite SSC* §3.3.3).
-7. **STACK_RESET** aborts any in-progress session on the target ComID and
-   resets the communication layer state: the pending response and the host
-   properties (§3.3.4.7.5, Tables 35–37; §5.2.2.4.5). Sessions are
-   notified via the session-layer agent's hook.
+7. **STACK_RESET** aborts the sessions on the target ComID without a
+   CloseSession and resets the communication layer state: the pending
+   response and the host properties (§3.3.4.7.5, Tables 35–37;
+   §5.2.2.4.5). `TPer.resetStack` does all three.
 8. **GET_COMID_RESPONSE answers the latest HANDLE_COMID_REQUEST** on its
    ComID, again on every read, except that a STACK_RESET response is
    cleared once the host has read it entirely. Without a request, it is
