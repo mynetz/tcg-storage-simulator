@@ -27,8 +27,9 @@ own code and design decisions on both sides:
 - go-tcg-storage (fork), wire definitions that encode and parse:
   - Level 0 Discovery header and feature descriptors in
     `pkg/core/feature`.
-  - ComPacket / Packet / SubPacket headers, today unexported in
-    `pkg/core`.
+  - The ComPacket / Packet / SubPacket formats in `pkg/core/packet`. Each
+    type keeps its payload as bytes, so a receiver decodes one level at a
+    time and handles the errors of each level as the spec asks.
   - ComID management payloads in `pkg/core/comid`: the Extended ComID of
     GET_COMID, HANDLE_COMID_REQUEST, and the GET_COMID_RESPONSE answers
     to VERIFY_COMID_VALID and STACK_RESET.
@@ -140,12 +141,23 @@ PDF before writing normative comments.
    the TPer does not serve fail at the interface level with "Other Invalid
    Command Parameter" (§3.3.3.2, §3.3.3.3; *Pyrite SSC* §3.3.3).
 7. **STACK_RESET** aborts any in-progress session on the target ComID and
-   resets the communication layer state (§3.3.4.7.5, Tables 35–37). Sessions
-   are notified via the session-layer agent's hook.
+   resets the communication layer state: the pending response and the host
+   properties (§3.3.4.7.5, Tables 35–37; §5.2.2.4.5). Sessions are
+   notified via the session-layer agent's hook.
 8. **GET_COMID_RESPONSE answers the latest HANDLE_COMID_REQUEST** on its
    ComID, again on every read, except that a STACK_RESET response is
    cleared once the host has read it entirely. Without a request, it is
    "No Response Available" with all fields zero (§3.3.4.7, Table 31).
+9. **A ComID awaits an IF-SEND or holds one pending response.** The TPer
+   processes an IF-SEND before it completes, so it is never seen
+   processing. An IF-SEND while a response is pending is a Synchronous
+   Protocol Violation; an IF-RECV too short for the response gets an
+   empty ComPacket whose OutstandingData and MinTransfer give the
+   response's size, and the response stays pending (§3.3.10, Table 45).
+10. **Interface errors are the TPer Error IDs of *SIIS*.** The core reports
+    each as a typed error, the socket protocol carries each in a status of
+    its own, and every front end maps them as *SIIS* defines for its
+    interface. Nothing below the front ends depends on the interface.
 
 ## Typical tasks you will be asked to do
 

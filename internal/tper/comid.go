@@ -9,7 +9,8 @@ import (
 // comIDState is the state that the TPer keeps for a statically allocated
 // ComID.
 //
-// Ref: Core Spec §3.3.4.7 "Communication Layer Commands".
+// Ref: Core Spec §3.3.4.7 "Communication Layer Commands"; §3.3.10.4
+// "State Transition Diagram"; §5.2.2.4.1.
 type comIDState struct {
 	// response is the encoded response to the latest HANDLE_COMID_REQUEST
 	// on the ComID, which GET_COMID_RESPONSE returns, or nil if there is
@@ -18,6 +19,38 @@ type comIDState struct {
 	// clearOnRead marks a response that is cleared once the host has
 	// retrieved it entirely, as the response to STACK_RESET is.
 	clearOnRead bool
+	// pending is the response ComPacket on security protocol 0x01 that
+	// the host has not retrieved yet, or nil. The synchronous protocol of
+	// the ComID awaits an IF-RECV while there is one, and an IF-SEND
+	// otherwise.
+	pending []byte
+	// host holds the host's communication properties on the ComID.
+	host hostProperties
+}
+
+// newComIDState returns the state of a statically allocated ComID after
+// a power cycle.
+//
+// Returns a state without responses, whose synchronous protocol awaits
+// an IF-SEND and which assumes the initial host properties.
+//
+// Ref: Core Spec §3.3.10.6 S0:S1; §5.2.2.4.4.
+func newComIDState() comIDState {
+	return comIDState{host: initialHostProperties()}
+}
+
+// resetStack resets the synchronous protocol stack of the ComID, as a
+// STACK_RESET does: the pending response is dropped, so that the ComID
+// awaits an IF-SEND, and the host properties return to the initial
+// assumptions. The response to ComID management requests stays.
+//
+// Sessions, which a stack reset also aborts, do not exist yet.
+//
+// Ref: Core Spec §3.3.4.7.5 items 4, 6 and 7; §3.3.10.6 S3:S1 b;
+// §5.2.2.4.5.
+func (s *comIDState) resetStack() {
+	s.pending = nil
+	s.host = initialHostProperties()
 }
 
 // staticComID returns the state of a statically allocated ComID.
@@ -74,11 +107,10 @@ func (t *TPer) extendedComIDState(e comid.ExtendedComID) comid.State {
 //
 // The request concerns the Extended ComID in its payload, which need not
 // be the ComID of the IF-SEND: VERIFY_COMID_VALID reports the state of
-// that Extended ComID, and STACK_RESET resets its stack if it is active
-// and fails otherwise. Nothing below the interface layer keeps state per
-// ComID yet, so a stack reset has nothing to clear. A request code the
-// TPer does not know is an error in the payload, answered with "No
-// Response Available".
+// that Extended ComID, and STACK_RESET resets its synchronous protocol
+// stack if it is active and fails otherwise. A request code the TPer does
+// not know is an error in the payload, answered with "No Response
+// Available".
 //
 // Ref: Core Spec §3.3.4.7.1; §3.3.4.7.3, Table 31; §3.3.4.7.4,
 // Tables 32 and 33; §3.3.4.7.5, Tables 35 and 36.
@@ -98,6 +130,8 @@ func (t *TPer) handleComIDRequest(comID uint16, st *comIDState, data []byte) err
 	case comid.RequestStackReset:
 		status := comid.StackResetFailure
 		if t.extendedComIDState(req.ExtendedComID) == comid.StateIssued {
+			target, _ := t.staticComID(req.ExtendedComID.ComID)
+			target.resetStack()
 			status = comid.StackResetSuccess
 		}
 		resp.Data, err = status.MarshalBinary()

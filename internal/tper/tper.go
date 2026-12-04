@@ -47,7 +47,11 @@ func New(p Profile) (*TPer, error) {
 	if err := p.validate(); err != nil {
 		return nil, err
 	}
-	return &TPer{profile: p, comIDs: make([]comIDState, p.NumComIDs)}, nil
+	t := &TPer{profile: p, comIDs: make([]comIDState, p.NumComIDs)}
+	for i := range t.comIDs {
+		t.comIDs[i] = newComIDState()
+	}
+	return t, nil
 }
 
 // Protocols returns the security protocols the core implements, in
@@ -81,14 +85,16 @@ func (t *TPer) SSC() feature.FeatureCode {
 //   - data: the payload; its length is the transfer length.
 //
 // Returns nil once the command is processed, or an error wrapping
-// ErrUnsupportedProtocol, ErrUnsupportedComID, ErrInvalidTransferLength
-// or ErrInvalidCommandParameter for a command the TPer rejects at the
-// interface level.
+// ErrUnsupportedProtocol, ErrUnsupportedComID, ErrInvalidTransferLength,
+// ErrInvalidCommandParameter or ErrSyncProtocolViolation for a command
+// the TPer rejects at the interface level.
 //
 // Level 0 Discovery defines no IF-SEND: the TPer takes the payload,
 // discards it and reports success (Core Spec §3.3.6.1). On security
-// protocol 0x02, an IF-SEND to ComID 0x0004 is a TPER_RESET, and one to a
-// statically allocated ComID is a HANDLE_COMID_REQUEST.
+// protocol 0x01, an IF-SEND to a statically allocated ComID carries a
+// ComPacket. On security protocol 0x02, an IF-SEND to ComID 0x0004 is a
+// TPER_RESET, and one to a statically allocated ComID is a
+// HANDLE_COMID_REQUEST.
 func (t *TPer) IFSend(proto uint8, comID uint16, data []byte) error {
 	t.mu.Lock()
 	defer t.mu.Unlock()
@@ -97,7 +103,11 @@ func (t *TPer) IFSend(proto uint8, comID uint16, data []byte) error {
 		if comID == comIDLevel0Discovery {
 			return nil
 		}
-		return unsupportedComID(comID)
+		st, ok := t.staticComID(comID)
+		if !ok {
+			return unsupportedComID(comID)
+		}
+		return t.comPacketSend(comID, st, data)
 	case ProtocolTPer:
 		if comID == comIDTPerReset {
 			return t.tperReset()
@@ -126,8 +136,9 @@ func (t *TPer) IFSend(proto uint8, comID uint16, data []byte) error {
 //
 // A response longer than the allocation length is truncated, as Level 0
 // Discovery (Core Spec §3.3.6.2) and GET_COMID_RESPONSE (§3.3.4.7.2)
-// require. On security protocol 0x02, an IF-RECV from a statically
-// allocated ComID is a GET_COMID_RESPONSE.
+// require. On security protocol 0x01, an IF-RECV from a statically
+// allocated ComID returns a ComPacket. On security protocol 0x02, an
+// IF-RECV from a statically allocated ComID is a GET_COMID_RESPONSE.
 func (t *TPer) IFRecv(proto uint8, comID uint16, allocLen uint32) ([]byte, error) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
@@ -135,10 +146,15 @@ func (t *TPer) IFRecv(proto uint8, comID uint16, allocLen uint32) ([]byte, error
 	var err error
 	switch proto {
 	case ProtocolTCG:
-		if comID != comIDLevel0Discovery {
+		if comID == comIDLevel0Discovery {
+			resp, err = t.level0()
+			break
+		}
+		st, ok := t.staticComID(comID)
+		if !ok {
 			return nil, unsupportedComID(comID)
 		}
-		resp, err = t.level0()
+		resp, err = t.comPacketRecv(comID, st, allocLen)
 	case ProtocolTPer:
 		st, ok := t.staticComID(comID)
 		if !ok {

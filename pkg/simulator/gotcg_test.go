@@ -1,12 +1,15 @@
 package simulator_test
 
 import (
+	"errors"
 	"reflect"
 	"testing"
 
 	"github.com/mynetz/tcg-storage-simulator/pkg/simulator"
 	"github.com/open-source-firmware/go-tcg-storage/pkg/core"
 	"github.com/open-source-firmware/go-tcg-storage/pkg/core/feature"
+	"github.com/open-source-firmware/go-tcg-storage/pkg/core/method"
+	"github.com/open-source-firmware/go-tcg-storage/pkg/core/uid"
 	"github.com/open-source-firmware/go-tcg-storage/pkg/drive"
 )
 
@@ -87,6 +90,98 @@ func TestGoTCGStorageComIDManagement(t *testing.T) {
 	comID, level, err := core.FindComID(c.DriveIntf, c.Level0Discovery)
 	if err != nil || comID != base || level != core.ProtocolLevelCore {
 		t.Errorf("core.FindComID = 0x%04x, %v, %v, want 0x%04x, %v", comID, level, err, base, core.ProtocolLevelCore)
+	}
+}
+
+// controlSessionOpts are the options with which go-tcg-storage's tools
+// open control sessions: sedlockctl's defaults, and the combinations that
+// tcgsdiag probes, with and without the extended HostProperties and with
+// the smallest MaxComPacketSize, and a buffer in between. Each comes with
+// the MaxComPacketSize that it offers.
+var controlSessionOpts = []struct {
+	name string
+	size uint
+	opts []core.ControlSessionOpt
+}{
+	{"defaults", core.DefaultMaxComPacketSize, nil},
+	{"MaxComPacketSize 2048", 2048, []core.ControlSessionOpt{core.WithMaxComPacketSize(2048)}},
+	{"without extended", core.DefaultMaxComPacketSize, []core.ControlSessionOpt{core.WithoutExtendedProperties()}},
+	{"without extended, 2048", 2048, []core.ControlSessionOpt{core.WithoutExtendedProperties(), core.WithMaxComPacketSize(2048)}},
+	{"MaxComPacketSize 65536", 65536, []core.ControlSessionOpt{core.WithMaxComPacketSize(65536)}},
+	{"without extended, 65536", 65536, []core.ControlSessionOpt{core.WithoutExtendedProperties(), core.WithMaxComPacketSize(65536)}},
+}
+
+// TestGoTCGStorageControlSession opens a control session on the base
+// ComID with go-tcg-storage's core.NewControlSession, which resets the
+// ComID's stack and exchanges the Properties, with every option set that
+// go-tcg-storage's tools use. The TPer reports the Pyrite minimums, no
+// limit for responses and, without transactions, no MaxTransactionLimit.
+// The HostProperties come back as go-tcg-storage offers them: the buffer
+// of the options, the sizes it derives from it, and 1024 Packets and
+// SubPackets. For the properties the TPer omits, go-tcg-storage keeps its
+// initial assumptions.
+//
+// Ref: Core Spec §5.2.2.1 to §5.2.2.4; §3.3.7.3.1; Pyrite SSC v2.01
+// §4.1.1.1, Table 15.
+func TestGoTCGStorageControlSession(t *testing.T) {
+	ptr := func(v uint) *uint { return &v }
+	wantTPer := core.TPerProperties{
+		MaxMethods:               1,
+		MaxSubpackets:            1,
+		MaxPacketSize:            2028,
+		MaxPackets:               1,
+		MaxComPacketSize:         2048,
+		MaxResponseComPacketSize: ptr(4294967295),
+		MaxSessions:              ptr(1),
+		MaxIndTokenSize:          1992,
+		MaxAggTokenSize:          core.InitialTPerProperties.MaxAggTokenSize,
+		MaxAuthentications:       ptr(2),
+		DefSessionTimeout:        ptr(0),
+	}
+	for _, tc := range controlSessionOpts {
+		t.Run(tc.name, func(t *testing.T) {
+			c := openCore(t)
+			opts := append([]core.ControlSessionOpt{core.WithComID(core.ComID(c.PyriteV2.BaseComID))}, tc.opts...)
+			cs, err := core.NewControlSession(c.DriveIntf, c.Level0Discovery, opts...)
+			if err != nil {
+				t.Fatalf("core.NewControlSession: %v", err)
+			}
+			if !reflect.DeepEqual(cs.TPerProperties, wantTPer) {
+				t.Errorf("TPerProperties = %+v, want %+v", cs.TPerProperties, wantTPer)
+			}
+			// go-tcg-storage derives the sizes of Packets and tokens from
+			// the buffer, less the headers of 20, 24 and 12 bytes.
+			wantHost := core.HostProperties{
+				MaxMethods:       1,
+				MaxSubpackets:    1024,
+				MaxPacketSize:    tc.size - 20,
+				MaxPackets:       1024,
+				MaxComPacketSize: tc.size,
+				MaxIndTokenSize:  tc.size - 20 - 24 - 12,
+				MaxAggTokenSize:  core.InitialHostProperties.MaxAggTokenSize,
+			}
+			if !reflect.DeepEqual(cs.HostProperties, wantHost) {
+				t.Errorf("HostProperties = %+v, want %+v", cs.HostProperties, wantHost)
+			}
+		})
+	}
+}
+
+// TestGoTCGStorageNoSessions opens a control session and starts a session
+// on the Admin SP. The TPer does not recognize StartSession before step
+// 2c and ignores it, as it ignores unrecognized methods outside of
+// regular sessions, so go-tcg-storage times out waiting for the response.
+//
+// Ref: Core Spec §3.2.4.2.
+func TestGoTCGStorageNoSessions(t *testing.T) {
+	c := openCore(t)
+	cs, err := core.NewControlSession(c.DriveIntf, c.Level0Discovery,
+		core.WithComID(core.ComID(c.PyriteV2.BaseComID)), core.WithReceiveTimeout(0, 0))
+	if err != nil {
+		t.Fatalf("core.NewControlSession: %v", err)
+	}
+	if _, err := cs.NewSession(uid.AdminSP); !errors.Is(err, method.ErrMethodTimeout) {
+		t.Errorf("NewSession error = %v, want %v", err, method.ErrMethodTimeout)
 	}
 }
 

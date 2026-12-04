@@ -127,7 +127,7 @@ as well as with the Go tests; the Gate column names both.
 | --- | --- | --- | --- |
 | 2.0 Simulation target | `cmd/tper-emu` serves the core on a UNIX socket | Socket messages for connecting and forwarding commands; a socket drive; `drive.Open` connects to a UNIX socket | `tcgdiskstat` and `tcgsdiag` show the simulator's Level 0 Discovery |
 | 2a ComID management | VERIFY_COMID_VALID and STACK_RESET on the static ComIDs; GET_COMID and TPER_RESET rejected; security protocol 0x02 in `pkg/simulator`'s supported list | ComID management payloads (*Core Spec* §3.3.4.3.1, §3.3.4.7) | `core.IsComIDValid` and `core.StackReset` on the base ComID; `tcgsdiag` and `sedlockctl` reset its stack before their control session |
-| 2b Control session | ComPacket handling, synchronous IF-RECV, Properties | Exported packet headers (finding 5), hardened token decoder (finding 4), status codes | `core.NewControlSession`; the control session checks of `tcgsdiag` |
+| 2b Control session | ComPacket handling, synchronous IF-RECV, Properties | Exported packet headers (finding 5), hardened token decoder (finding 4), status codes; socket statuses for the TPer Error IDs of SIIS | `core.NewControlSession`; the control session checks of `tcgsdiag` |
 | 2c Sessions | StartSession and SyncSession, EndOfSession, CloseSession | Session Manager arguments | `ControlSession.NewSession`, `Session.Close`; the session checks of `tcgsdiag` |
 | 2d Admin SP | Typed tables, C_PIN (MSID, SID), Get, Set, Next, Authenticate, access control | UIDs for tables, rows and columns | Read the MSID, authenticate as SID, take ownership; the Admin SP checks of `tcgsdiag` |
 | 2e Locking SP | Activate, life cycle, Locking table (global range), LockingInfo, Level 0 locking bits | — | `locking.Initialize`, lock and unlock the global range; `gosedctl initial-setup`, `sedlockctl list`, `lock-all` and `unlock-all` |
@@ -224,6 +224,102 @@ Decided for this step:
 - Commands on ComIDs that the TPer does not serve are rejected with "Other
   Invalid Command Parameter", which *Pyrite SSC* §3.3.3 allows.
 
+### Step 2b: Control session
+
+A host opens the control session of a ComID with the Properties method of
+the Session Manager: it tells the TPer its communication properties and
+learns those of the TPer (*Core Spec* §5.2.2). Session Manager methods
+travel in ComPackets on security protocol 0x01, which host and TPer
+exchange synchronously (*Core Spec* §3.3.10).
+
+go-tcg-storage:
+
+- A token-level decoder of the data stream, `stream.DecodeTokens`, and
+  `stream.Decode` rebuilt on it: without panics, with medium and long
+  integer atoms and with signed integers. `stream.UInt` encodes values
+  above 32 bits (finding 4). Fuzzed.
+- The ComPacket, Packet and SubPacket formats in the leaf package
+  `pkg/core/packet` (finding 5). `core` sends and receives ComPackets
+  with them, and its `Receive` no longer reads beyond the response.
+  Fuzzed.
+- The method status codes, and method calls marshalled with a status
+  other than SUCCESS, which the TPer's answers to Session Manager methods
+  carry (*Core Spec* §5.1.5, §5.2.1).
+- A socket status for each TPer Error ID of *SIIS*: SYNC_VIOLATION and
+  INVALID_TRANSFER_LENGTH join UNSUPPORTED and INVALID.
+
+Simulator:
+
+- The synchronous protocol on each static ComID: an IF-RECV without a
+  pending response returns an empty ComPacket, one whose allocation
+  length is too small for the response returns OutstandingData and
+  MinTransfer, and an IF-SEND while a response is pending is a
+  Synchronous Protocol Violation. STACK_RESET drops the pending response.
+- The Session Manager of the control session, with Properties.
+
+Decided for this step:
+
+- The TPer's receive buffer is a profile parameter, MaxComPacketSize, at
+  the Pyrite minimum of 2048 bytes by default. A second parameter,
+  MaxResponseComPacketSize, limits the responses; by default there is no
+  limit, because the TPer builds them in memory. Properties reports what
+  *Pyrite SSC* Table 15 requires but MaxTransactionLimit: both
+  parameters, MaxPacketSize and MaxIndTokenSize derived from the receive
+  buffer (*Core Spec* Table 168), one packet, subpacket and method,
+  MaxSessions 1, MaxAuthentications 2 and DefSessionTimeout 0, which
+  means no limit (Table 167). Without a response limit, the TPer reports
+  MaxResponseComPacketSize as 2^32 − 1, the most one IF-RECV transfers:
+  Pyrite requires at least 2048 (Table 15), and the TCG test case UCT-02
+  checks the value as a number, which 0 for no limit would fail.
+- Properties omits the capabilities the TPer lacks (*Core Spec*
+  §5.2.2.2): read-only sessions, continued tokens, sequence numbers,
+  ACK/NAK and the asynchronous protocol
+  ([issue #7](https://github.com/mynetz/tcg-storage-simulator/issues/7)).
+  Hosts keep their initial assumptions for them.
+- Properties omits MaxTransactionLimit as well, because the TPer does
+  not support transactions, as *Core Spec* §3.3.7.3.1 requires of such a
+  TPer. *Pyrite SSC* requires transactions (Table 15), so in this the
+  TPer follows the Core Spec rather than Pyrite until
+  [issue #10](https://github.com/mynetz/tcg-storage-simulator/issues/10)
+  adds them. Without the property, Start Transaction and End Transaction
+  are invalid tokens (*Core Spec* §3.2.2.4.1), and the TPer discards a
+  payload of the control session that holds one.
+- The TPer takes the host's properties as offered. A value of 0 means no
+  limit, as *Core Spec* Table 167 defines it for each property the TPer
+  supports. In place of values below the initial assumptions, the TPer
+  uses and reports the initial assumptions (§5.2.2.3, §5.2.2.4). A
+  profile with a response limit makes it lower the sizes beyond what
+  that limit lets it send, no limit included; *Pyrite SSC* Table 15
+  leaves these maximums to the vendor. The TPer reports the values it
+  uses (*Core Spec* §5.2.2.1.2.2) and keeps them per ComID, and
+  STACK_RESET restores the initial assumptions (§5.2.2.4.5). It ignores
+  the host's MaxResponseComPacketSize, as Pyrite allows.
+- HostProperties is accepted only as the optional parameter named 0
+  (*Core Spec* §3.2.4.1), as go-tcg-storage and sedutil send it. String
+  names, as the Enterprise SSC uses them, are
+  [issue #8](https://github.com/mynetz/tcg-storage-simulator/issues/8).
+- Session Manager methods other than Properties are ignored until step
+  2c, as methods that the TPer does not recognize outside of regular
+  sessions (*Core Spec* §3.2.4.2). A host that waits for their response
+  times out; go-tcg-storage gives up after about a second.
+- A payload error on the control session discards the payload, and the
+  ComID awaits the next IF-SEND (*Pyrite SSC* §3.3.4.1.3).
+- Commands rejected at the interface level are the TPer Error IDs of
+  *SIIS*, which the core reports as typed errors. The socket protocol
+  carries each of them in a status of its own, because interfaces differ
+  in which of them they tell apart (*SIIS* Tables 14, 18, 19, 25, 33, 37
+  and 44). Each front end maps them as *SIIS* defines for its interface,
+  so the core and the protocol stay independent of the interface.
+
+Open beyond this step:
+
+- The TPer takes the host's sizes as offered, no limit included,
+  whatever maximum transfer the front end announced in HELLO. A host
+  that offers more than its front end transfers can ask for a response
+  that no IF-RECV through that front end fetches. Whether the TPer lowers
+  the host's sizes to the front end's maximum transfer is open until
+  front ends other than go-tcg-storage's socket drive connect (stage 3).
+
 ### Facts checked against the specifications
 
 - *Pyrite SSC* v2.01 §2.10 makes the Block SID Authentication and PSID
@@ -270,6 +366,12 @@ Not planned in detail yet:
 - Persistent state and provisioning (`tper-setup`).
 - Dynamic ComID management
   ([issue #5](https://github.com/mynetz/tcg-storage-simulator/issues/5)).
+- Asynchronous communications
+  ([issue #7](https://github.com/mynetz/tcg-storage-simulator/issues/7)).
+- Optional parameters named by strings, for Enterprise drives
+  ([issue #8](https://github.com/mynetz/tcg-storage-simulator/issues/8)).
+- Transactions, which Pyrite requires
+  ([issue #10](https://github.com/mynetz/tcg-storage-simulator/issues/10)).
 - Shadow MBR reads over the socket, erase and fail-closed behaviour.
 - The QEMU front end itself.
 - Opalite and Opal 2.x.

@@ -110,6 +110,41 @@ func TestGoTCGStorageSocket(t *testing.T) {
 	}
 }
 
+// TestGoTCGStorageSocketControlSession opens a control session over the
+// socket with go-tcg-storage's core.NewControlSession, as sedlockctl does:
+// on the base ComID, which core.FindComID falls back to, offering a
+// buffer of 1 MiB. The TPer reports its receive buffer of 2048 bytes and
+// takes the host's buffer as offered.
+//
+// Ref: Core Spec §5.2.2.1 to §5.2.2.4; Pyrite SSC v2.01 §4.1.1.1,
+// Table 15.
+func TestGoTCGStorageSocketControlSession(t *testing.T) {
+	c, err := core.NewCore(serve(t))
+	if err != nil {
+		t.Fatalf("core.NewCore: %v", err)
+	}
+	defer func() {
+		if err := c.Close(); err != nil {
+			t.Errorf("Close: %v", err)
+		}
+	}()
+
+	comID, _, err := core.FindComID(c.DriveIntf, c.Level0Discovery)
+	if err != nil {
+		t.Fatalf("core.FindComID: %v", err)
+	}
+	cs, err := core.NewControlSession(c.DriveIntf, c.Level0Discovery, core.WithComID(comID))
+	if err != nil {
+		t.Fatalf("core.NewControlSession: %v", err)
+	}
+	if got := cs.TPerProperties.MaxComPacketSize; got != 2048 {
+		t.Errorf("TPer MaxComPacketSize = %d, want 2048", got)
+	}
+	if got := cs.HostProperties.MaxComPacketSize; got != core.DefaultMaxComPacketSize {
+		t.Errorf("host MaxComPacketSize = %d, want %d", got, core.DefaultMaxComPacketSize)
+	}
+}
+
 // TestGoTCGStorageSocketComIDManagement runs go-tcg-storage's ComID
 // management over the socket, on the base ComID that Level 0 Discovery
 // reports: the ComID is valid and its stack resets, and GET_COMID fails,

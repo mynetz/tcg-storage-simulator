@@ -53,7 +53,7 @@ func TestUnsupportedCommands(t *testing.T) {
 		{name: "protocol 0x00", proto: 0x00, comID: 0x0000, want: ErrUnsupportedProtocol},
 		{name: "protocol 0x03", proto: 0x03, comID: 0x1000, want: ErrUnsupportedProtocol},
 		{name: "protocol 0xEE", proto: 0xEE, comID: 0x0001, want: ErrUnsupportedProtocol},
-		{name: "base ComID", proto: ProtocolTCG, comID: 0x1000, want: ErrUnsupportedComID},
+		{name: "ComID after the static ComIDs", proto: ProtocolTCG, comID: 0x1001, want: ErrUnsupportedComID},
 		{name: "reserved ComID", proto: ProtocolTCG, comID: 0x0000, want: ErrUnsupportedComID},
 		// GET_COMID needs dynamic ComIDs, which the TPer does not have.
 		{name: "GET_COMID", proto: ProtocolTPer, comID: 0x0000, want: ErrUnsupportedComID},

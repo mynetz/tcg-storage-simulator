@@ -39,8 +39,11 @@ or the SSC-specific preconfiguration (see `pyrite-ssc`).
   every method.
 - §3.3.7.3 *Transactions* — `StartTransaction`/`EndTransaction` control
   tokens, transaction status codes (Tables 15–16), nesting, and rollback
-  rules. Pyrite SSC does not require transactions, but the simulator
-  must at least parse them without corrupting session state.
+  rules. *Pyrite SSC* requires transactions (Table 15), but the TPer
+  does not support them yet
+  ([issue #10](https://github.com/mynetz/tcg-storage-simulator/issues/10)).
+  Until then, Properties omits MaxTransactionLimit (§3.3.7.3.1), which
+  makes the transaction control tokens invalid tokens (§3.2.2.4.1).
 
 ### Session reliability (Core Spec §3.3.9)
 
@@ -80,8 +83,8 @@ Your dispatcher produces these:
 - `INVALID_PARAMETER`, `TPER_MALFUNCTION`, `TRANSACTION_FAILURE`,
   `RESPONSE_OVERFLOW`, `AUTHORITY_LOCKED_OUT`, `FAIL`.
 
-Each constant gets a `// Ref: Core Spec §5.1.5.N` comment. Get the
-numeric values from Table 166.
+They are go-tcg-storage's `method.Status` constants, each with its
+`// Ref: Core Spec §5.1.5.N` comment and its value from Table 166.
 
 ## Invariants
 
@@ -97,26 +100,43 @@ numeric values from Table 166.
    concurrent regular session (*Pyrite SSC* Table 15).
 5. **`CloseSession` is immediate; `EndOfSession` (0xFA) from the host is
    equivalent.** Both free the TSN and release transaction state.
-6. **A transaction stack is per-session.** `StartTransaction` pushes,
-   `EndTransaction` pops with a commit/abort status. Nesting is allowed
-   within the limit advertised by `Properties.MaxTransactionLimit`.
-7. **Abort on malformed input.** If method decode fails, the Session is
-   closed with status `INVALID_PARAMETER` — do not try to continue
-   reading tokens past the error boundary.
+6. **A transaction stack is per-session**, once issue #10 adds
+   transactions. `StartTransaction` pushes, `EndTransaction` pops with a
+   commit/abort status. Nesting is allowed within the limit advertised by
+   `Properties.MaxTransactionLimit`, which the TPer reports only then.
+7. **Malformed input follows *Core Spec* §3.2.2.4.** Invalid tokens,
+   including those Pyrite does not require (signed atoms, continued byte
+   sequences) and, without transactions, the transaction control tokens,
+   discard the payload on the control session and abort a regular session
+   (*Pyrite SSC* §3.3.4.1.3). An unexpected token in a
+   method's parameters fails the method with `INVALID_PARAMETER`; in its
+   header or status list, or outside a method, it ends the method or the
+   packet. Do not read tokens past the error boundary.
 8. **Authenticate succeeds or fails atomically.** Partial state (e.g.
    "we loaded the challenge but did not verify") is never visible; the
    table store is a pure consultation here.
 
-## Method dispatch shape (sketch)
+## Method dispatch shape
+
+As built in step 2b, in `internal/tper`: `payloadTokens` decodes the data
+of a Data SubPacket with go-tcg-storage's `stream.DecodeTokens` and
+rejects the tokens Pyrite does not require; `parseCall` turns the tokens
+into a `call` (InvokingID, MethodID, parameters, status) and sorts
+unexpected tokens as §3.2.2.4.2 does. Parameters are values of `uint64`,
+`[]byte`, `list` and `named`. The Session Manager dispatches on the
+MethodID; its responses are calls of the same method, built with
+go-tcg-storage's `method.MethodCall` and `MarshalBinaryWithStatus`.
+
+Sessions extend this towards a handler per (InvokingUID, MethodUID):
 
 ```go
-// A MethodHandler runs a single method invocation inside a Session.
-// stream is go-tcg-storage's pkg/core/stream; StatusCode stands for its
-// method status codes.
-type MethodHandler func(
-    ctx *MethodCtx,   // session, SP, authority, transaction depth
-    args stream.List, // positional + named args, already decoded
-) (results stream.List, status StatusCode)
+// A methodHandler runs a single method invocation inside a session and
+// returns its results, which the session layer encodes; method is
+// go-tcg-storage's pkg/core/method.
+type methodHandler func(
+    ctx *methodCtx, // session, SP, authority, transaction depth
+    params list,    // positional, then named optional parameters
+) (results list, status method.Status)
 
 // Registry keyed by (InvokingUID, MethodUID). The table-store agent
 // populates entries that dispatch to table methods; the Pyrite
@@ -144,9 +164,10 @@ spec section.
 - **`core-spec`** routes validated Packets (TSN/HSN parsed, credit
   accounting done) to you. You do not parse the Packet header; you read
   (TSN, HSN) from a typed struct.
-- **`stream-encoding`** lends you `Decode`/`Encode`. You do not poke
-  atom internals — if you need a new control-token helper, extend the
-  stream API in go-tcg-storage rather than open-coding it here.
+- **`stream-encoding`** lends you `DecodeTokens` and the encoders. You do
+  not poke atom internals — if you need a new control-token helper,
+  extend the stream API in go-tcg-storage rather than open-coding it
+  here.
 - **`table-store`**: you invoke handlers that mutate or read the store.
   You pass in an authenticated principal; the store checks ACLs.
 - **`pyrite-ssc`** registers the Pyrite-specific Session Manager/SP

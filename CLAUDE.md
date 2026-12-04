@@ -15,9 +15,11 @@ Discovery, and go-tcg-storage's tests open it through
 `internal/testhelper`. Step 2.0 is done as well: `cmd/tper-emu` serves the
 core on a UNIX socket, and go-tcg-storage's command-line tools reach it
 through `drive.Open`; `task gate` runs them against it. Step 2a added
-ComID management on the statically allocated ComIDs. The earlier
-implementation on `wip/phase-1-pyrite-ssc` is reference material: port
-from it selectively, never build on it.
+ComID management on the statically allocated ComIDs, and step 2b their
+control sessions: the synchronous protocol on security protocol 0x01 and
+the Properties method. The earlier implementation on
+`wip/phase-1-pyrite-ssc` is reference material: port from it
+selectively, never build on it.
 
 ## Design inspiration: google/go-tpm
 

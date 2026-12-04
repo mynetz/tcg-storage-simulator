@@ -103,6 +103,7 @@ func TestLevel0DiscoveryProfile(t *testing.T) {
 	tp, err := New(Profile{
 		BaseComID:             0x07FE,
 		NumComIDs:             2,
+		MaxComPacketSize:      2048,
 		DataRemovalMechanisms: feature.DataRemovalBlockErase | feature.DataRemovalUnmap,
 	})
 	if err != nil {
