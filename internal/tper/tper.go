@@ -132,7 +132,7 @@ func (t *TPer) IFSend(proto uint8, comID uint16, data []byte) error {
 		return t.comPacketSend(comID, st, data)
 	case ProtocolTPer:
 		if comID == comIDTPerReset {
-			return t.tperReset()
+			return t.tperReset(data)
 		}
 		st, ok := t.staticComID(comID)
 		if !ok {
