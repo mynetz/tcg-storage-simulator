@@ -34,6 +34,9 @@ type session struct {
 	tsn, hsn uint32
 	// sp is the SP that the session is open to.
 	sp *securityProvider
+	// authorities holds the individual authorities that the session has
+	// authenticated, besides Anybody, which every session has.
+	authorities []uid.AuthorityObjectUID
 }
 
 // sessionManager runs the Session Manager method in the data of a Data
@@ -362,13 +365,27 @@ func (t *TPer) sessionData(s *session, data []byte) ([]byte, bool, error) {
 // Returns the tokens of the response, or an error of go-tcg-storage's
 // encoder, which would be a bug.
 //
-// The SPs have no tables and methods yet, so no row of an AccessControl
-// table grants a method, and every method fails with NOT_AUTHORIZED and
-// an empty result list. Steps 2d and 2e add them.
+// A method fails with NOT_AUTHORIZED and an empty result list unless the
+// SP's AccessControl table permits it to the session, whatever its
+// parameters: the AccessControl table has no association for methods
+// that the SP does not have, nor for objects that do not exist (TCG
+// Storage Opal Family Test Cases v1.02, ETC-10, ETC-11). A method that
+// the SP permits but the TPer does not implement yet fails the same way.
 //
-// Ref: Core Spec §3.2.4.2; §5.1.5.2 "NOT_AUTHORIZED".
-func (t *TPer) sessionMethod(_ *session, _ call) ([]byte, error) {
-	return methodResponse(method.StatusNotAuthorized)
+// The caller holds t.mu.
+//
+// Ref: Core Spec §3.2.4.2; §5.1.5.2 "NOT_AUTHORIZED"; §5.3.4.3.
+func (t *TPer) sessionMethod(s *session, c call) ([]byte, error) {
+	g, ok := t.authorize(s, c.invokingID, uid.MethodID(c.methodID))
+	if !ok {
+		return methodResponse(method.StatusNotAuthorized)
+	}
+	switch uid.MethodID(c.methodID) {
+	case uid.OpalGet:
+		return t.get(s, c, g)
+	default:
+		return methodResponse(method.StatusNotAuthorized)
+	}
 }
 
 // methodResponse encodes the response to a method invoked within a

@@ -2,7 +2,6 @@ package server_test
 
 import (
 	"context"
-	"errors"
 	"log/slog"
 	"net"
 	"os"
@@ -14,7 +13,6 @@ import (
 	"github.com/mynetz/tcg-storage-simulator/internal/tper"
 	"github.com/open-source-firmware/go-tcg-storage/pkg/core"
 	"github.com/open-source-firmware/go-tcg-storage/pkg/core/feature"
-	"github.com/open-source-firmware/go-tcg-storage/pkg/core/method"
 	"github.com/open-source-firmware/go-tcg-storage/pkg/core/table"
 	"github.com/open-source-firmware/go-tcg-storage/pkg/core/uid"
 	"github.com/open-source-firmware/go-tcg-storage/pkg/drive"
@@ -150,11 +148,11 @@ func TestGoTCGStorageSocketControlSession(t *testing.T) {
 }
 
 // TestGoTCGStorageSocketSession opens a session to the Admin SP over the
-// socket, as go-tcg-storage's tools do, invokes a method in it and closes
-// it. The method fails with NOT_AUTHORIZED, because the Admin SP has no
-// tables before step 2d.
+// socket, as go-tcg-storage's tools do, reads the MSID in it and closes
+// it.
 //
-// Ref: Core Spec §3.3.7.1.5; §5.1.5.2; §5.2.3.1, §5.2.3.2.
+// Ref: Core Spec §3.3.7.1.5; §5.2.3.1, §5.2.3.2; Pyrite SSC v2.01
+// §4.2.1.8.
 func TestGoTCGStorageSocketSession(t *testing.T) {
 	c, err := core.NewCore(serve(t))
 	if err != nil {
@@ -178,8 +176,8 @@ func TestGoTCGStorageSocketSession(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewSession(Admin SP): %v", err)
 	}
-	if _, err := table.Admin_C_PIN_MSID_GetPIN(s); !errors.Is(err, method.ErrMethodStatusNotAuthorized) {
-		t.Errorf("Admin_C_PIN_MSID_GetPIN error = %v, want %v until step 2d", err, method.ErrMethodStatusNotAuthorized)
+	if msid, err := table.Admin_C_PIN_MSID_GetPIN(s); err != nil || string(msid) != "TCG-STORAGE-SIMULATOR-MSID" {
+		t.Errorf("Admin_C_PIN_MSID_GetPIN = %q, %v; want the MSID of the default profile", msid, err)
 	}
 	if err := s.Close(); err != nil {
 		t.Errorf("Session.Close: %v", err)

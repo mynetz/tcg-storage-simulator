@@ -55,16 +55,31 @@ func isUint(tok stream.RawToken) bool {
 	return ok
 }
 
+// isMethodResponse tells whether tokens are the response to a method: a
+// result list, End of Data, and a status list of a uinteger and two
+// zeros.
+//
+// Ref: Core Spec §3.2.4.2.
+func isMethodResponse(toks []stream.RawToken) bool {
+	if len(toks) < 7 || !isToken(toks[0], stream.StartList) {
+		return false
+	}
+	end := newParser(toks).match[0]
+	return end >= 0 && len(toks) == end+7 && isToken(toks[end+1], stream.EndOfData) &&
+		isToken(toks[end+2], stream.StartList) && isUint(toks[end+3]) && toks[end+4].Value == uint64(0) &&
+		toks[end+5].Value == uint64(0) && isToken(toks[end+6], stream.EndList)
+}
+
 // FuzzSession sends arbitrary data to an open session on the base ComID,
 // framed in a well-formed ComPacket. The core must not panic. If it
 // answers, the response must be one ComPacket of the base ComID with one
 // Packet and one Data SubPacket: in a Packet of the session, End of
-// Session, or the response to a method with an empty result list,
-// possibly followed by End of Session; or CloseSession for the session on
-// the control session. After End of Session and CloseSession, the session
-// is closed; without a response, it is open; after a method's response,
-// it may be either, as an error after the method aborts it. The next
-// IF-RECV must then be empty.
+// Session, or the response to a method, possibly followed by End of
+// Session; or CloseSession for the session on the control session. After
+// End of Session and CloseSession, the session is closed; without a
+// response, it is open; after a method's response, it may be either, as
+// an error after the method aborts it. The next IF-RECV must then be
+// empty.
 //
 // Ref: Core Spec §3.2.4.2; §3.3.7.1.5; §3.3.10.6; §5.2.3.5.
 func FuzzSession(f *testing.F) {
@@ -122,11 +137,7 @@ func FuzzSession(f *testing.F) {
 			if eos {
 				toks = toks[:len(toks)-1]
 			}
-			// An empty result list, End of Data, and a status list of a
-			// uinteger and two zeros.
-			if len(toks) != 0 && (len(toks) != 8 || !isToken(toks[0], stream.StartList) || !isToken(toks[1], stream.EndList) ||
-				!isToken(toks[2], stream.EndOfData) || !isToken(toks[3], stream.StartList) || !isUint(toks[4]) ||
-				toks[5].Value != uint64(0) || toks[6].Value != uint64(0) || !isToken(toks[7], stream.EndList)) {
+			if len(toks) != 0 && !isMethodResponse(toks) {
 				t.Fatalf("response % x: data of the session is no method response", resp)
 			}
 			if len(toks) == 0 && !eos || eos && len(tp.sessions) != 0 {

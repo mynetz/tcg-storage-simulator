@@ -126,6 +126,26 @@ func (sp *securityProvider) table(id uid.TableUID) *table {
 	return sp.tables[i]
 }
 
+// object returns an object of the SP.
+//
+// Parameters:
+//   - id: the UID of the object.
+//
+// Returns the object and its table, or nil and nil if the SP has no such
+// object. An object belongs to the table whose UID begins with the same
+// four bytes (Core Spec §3.2.5.3 a).
+func (sp *securityProvider) object(id [8]byte) (*row, *table) {
+	t := sp.table(uid.TableUID{id[0], id[1], id[2], id[3]})
+	if t == nil {
+		return nil, nil
+	}
+	r := t.row(id)
+	if r == nil {
+		return nil, nil
+	}
+	return r, t
+}
+
 // compareTable orders tables by UID.
 func compareTable(t *table, id uid.TableUID) int {
 	return compareUID(t.uid, id)

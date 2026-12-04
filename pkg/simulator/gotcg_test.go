@@ -184,17 +184,15 @@ func controlSession(t *testing.T) *core.ControlSession {
 
 // TestGoTCGStorageSessions opens and closes sessions with go-tcg-storage's
 // ControlSession.NewSession and Session.Close. A session to the Admin SP
-// opens with a TSN outside the reserved range. Reading the MSID fails
-// with NOT_AUTHORIZED, because the Admin SP has no tables before step 2d.
+// opens with a TSN outside the reserved range, and reads the MSID in it.
 // A second session fails with NO_SESSIONS_AVAILABLE, as the TPer supports
-// one at a time. Once
-// the first is closed, the next opens with another TSN. A session to the
-// Locking SP, which is Manufactured-Inactive, fails with
-// INVALID_PARAMETER.
+// one at a time. Once the first is closed, the next opens with another
+// TSN. A session to the Locking SP, which is Manufactured-Inactive, fails
+// with INVALID_PARAMETER.
 //
 // Ref: Core Spec §3.3.7.1.1, §3.3.7.1.5; §5.2.3.1, §5.2.3.2; Pyrite SSC
-// v2.01 §5.2.2.1. TCG Storage Opal Family Test Cases v1.02, ETC-20,
-// ETC-22.
+// v2.01 §4.2.1.8; §5.2.2.1. TCG Storage Opal Family Test Cases v1.02,
+// ETC-20, ETC-22.
 func TestGoTCGStorageSessions(t *testing.T) {
 	cs := controlSession(t)
 	s, err := cs.NewSession(uid.AdminSP)
@@ -204,8 +202,8 @@ func TestGoTCGStorageSessions(t *testing.T) {
 	if s.TSN < 4096 {
 		t.Errorf("TSN = %d, want at least 4096", s.TSN)
 	}
-	if _, err := table.Admin_C_PIN_MSID_GetPIN(s); !errors.Is(err, method.ErrMethodStatusNotAuthorized) {
-		t.Errorf("Admin_C_PIN_MSID_GetPIN error = %v, want %v until step 2d", err, method.ErrMethodStatusNotAuthorized)
+	if msid, err := table.Admin_C_PIN_MSID_GetPIN(s); err != nil || string(msid) != "TCG-STORAGE-SIMULATOR-MSID" {
+		t.Errorf("Admin_C_PIN_MSID_GetPIN = %q, %v; want the MSID of the default profile", msid, err)
 	}
 	if _, err := cs.NewSession(uid.AdminSP); !errors.Is(err, method.ErrMethodStatusNoSessionsAvailable) {
 		t.Errorf("second NewSession(Admin SP) error = %v, want %v", err, method.ErrMethodStatusNoSessionsAvailable)

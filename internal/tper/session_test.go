@@ -99,11 +99,17 @@ func TestEndOfSession(t *testing.T) {
 const hexGetMSIDPIN = "F8 A8 00 00 00 0B 00 00 84 02 A8 00 00 00 06 00 00 00 16" +
 	"F0 F0 F2 03 03 F3 F2 04 03 F3 F1 F1" + hexStatusOK
 
-// TestSessionMethods invokes methods within a session. The SPs have no
-// tables and methods yet, so every method fails with NOT_AUTHORIZED and
-// an empty result list, unless the host aborts it, an unexpected token in
-// its parameters fails it with INVALID_PARAMETER, or an unexpected token
-// in its header fails it as well. The session stays open; End of Session
+// hexMSIDPIN is the hex of the response to hexGetMSIDPIN with the MSID
+// of the default profile, in the form of the Opal Application Note
+// (§3.2.3.2, Table 10).
+var hexMSIDPIN = "F0 F0 F2 03 D0 1A" + ascii("TCG-STORAGE-SIMULATOR-MSID") + "F3 F1 F1 F9 F0 00 00 00 F1"
+
+// TestSessionMethods invokes methods within a session: Get on the MSID,
+// which anybody may read, and methods that fail with NOT_AUTHORIZED and
+// an empty result list, because the SP's access control does not permit
+// them or their header holds an unexpected token. A method that the host
+// aborts fails with its status, and an unexpected token in its parameters
+// fails it with INVALID_PARAMETER. The session stays open; End of Session
 // after a method ends it, after the method's response.
 //
 // Ref: Core Spec §3.2.2.4.2 items 3 and 4; §3.2.4.2; §3.3.7.1.5;
@@ -115,13 +121,13 @@ func TestSessionMethods(t *testing.T) {
 		resp string
 		open bool
 	}{
-		{"Get", hexGetMSIDPIN, "F0 F1 F9 F0 01 00 00 F1", true},
+		{"Get", hexGetMSIDPIN, hexMSIDPIN, true},
 		{"Properties within a session", propertiesCall(""), "F0 F1 F9 F0 01 00 00 F1", true},
 		{"aborted by the host", "F8 A8 00 00 00 0B 00 00 84 02 A8 00 00 00 06 00 00 00 16 F0 F1 F9 F0 3F 00 00 F1", "F0 F1 F9 F0 3F 00 00 F1", true},
 		{"aborted with a wide status", "F8 A8 00 00 00 0B 00 00 84 02 A8 00 00 00 06 00 00 00 16 F0 F1 F9 F0 87 30 30 30 30 30 30 30 F1", "F0 F1 F9 F0 88 00 30 30 30 30 30 30 30 00 00 F1", true},
 		{"unexpected token in the parameters", "F8 A8 00 00 00 0B 00 00 84 02 A8 00 00 00 06 00 00 00 16 F0 F9 F1" + hexStatusOK, "F0 F1 F9 F0 0C 00 00 F1", true},
 		{"End List after Call", "F8 F1 A8 00 00 00 0B 00 00 84 02 A8 00 00 00 06 00 00 00 16 F0 F1" + hexStatusOK, "F0 F1 F9 F0 01 00 00 F1", true},
-		{"End of Session after the method", hexGetMSIDPIN + "FA", "F0 F1 F9 F0 01 00 00 F1 FA", false},
+		{"End of Session after the method", hexGetMSIDPIN + "FA", hexMSIDPIN + "FA", false},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -154,7 +160,7 @@ const hexCloseSession = "F8" + hexSMUID + " A8 00 00 00 00 00 00 FF 06 F0 01 82 
 // v1.02, ETC-05, ETC-14.
 func TestSessionAbort(t *testing.T) {
 	get := subPacketOf(0x0000, unhex(t, hexGetMSIDPIN))
-	notAuthorized := sessionComPacket(4096, 1, unhex(t, "F0 F1 F9 F0 01 00 00 F1"))
+	msidPIN := sessionComPacket(4096, 1, unhex(t, hexMSIDPIN))
 	tests := []struct {
 		name string
 		data []byte
@@ -171,8 +177,8 @@ func TestSessionAbort(t *testing.T) {
 		{"two SubPackets", comPacketOf(0x1000, 0x0000, packetOf(4096, 1, get, get)), nil},
 		{"SubPacket of an unknown kind", comPacketOf(0x1000, 0x0000, packetOf(4096, 1, subPacketOf(0x0001, unhex(t, hexGetMSIDPIN)))), nil},
 		{"SubPacket beyond its Packet", comPacketOf(0x1000, 0x0000, packetOf(4096, 1, get[:len(get)-8])), nil},
-		{"second method", sessionComPacket(4096, 1, unhex(t, hexGetMSIDPIN+hexGetMSIDPIN)), notAuthorized},
-		{"value after the method", sessionComPacket(4096, 1, unhex(t, hexGetMSIDPIN+"01")), notAuthorized},
+		{"second method", sessionComPacket(4096, 1, unhex(t, hexGetMSIDPIN+hexGetMSIDPIN)), msidPIN},
+		{"value after the method", sessionComPacket(4096, 1, unhex(t, hexGetMSIDPIN+"01")), msidPIN},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {

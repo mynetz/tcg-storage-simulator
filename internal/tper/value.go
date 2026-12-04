@@ -4,6 +4,8 @@ import (
 	"math"
 	"slices"
 
+	"github.com/open-source-firmware/go-tcg-storage/pkg/core/method"
+	"github.com/open-source-firmware/go-tcg-storage/pkg/core/stream"
 	"github.com/open-source-firmware/go-tcg-storage/pkg/core/uid"
 )
 
@@ -178,3 +180,30 @@ var (
 		uintegerType{1, 31},      // Ref: Core Spec §5.1.3.28 "Day", §5.1.3.29 "day_enum"
 	}
 )
+
+// appendValue appends a value to the result list of a method response.
+//
+// Parameters:
+//   - r: the response.
+//   - v: the value: a uint64, a []byte, a list or a named value.
+//
+// Ref: Core Spec §3.2.2.3; §5.1.2.
+func appendValue(r *method.MethodResponse, v any) {
+	switch v := v.(type) {
+	case uint64:
+		r.UInt(uint(v))
+	case []byte:
+		r.Bytes(v)
+	case list:
+		r.StartList()
+		for _, e := range v {
+			appendValue(r, e)
+		}
+		r.EndList()
+	case named:
+		r.Token(stream.StartName)
+		appendValue(r, v.name)
+		appendValue(r, v.value)
+		r.Token(stream.EndName)
+	}
+}
