@@ -136,9 +136,18 @@ to `controlSession` and one that names an open session on its ComID to
 `regularSession`, and discards the rest. `sessionData` decodes the data
 of a session with `sessionTokens`, which ignores the tokens after End of
 Session, and answers End of Session, methods, and errors that abort the
-session. `sessionMethod` runs a method; it fails every method with
-NOT_AUTHORIZED until the SPs have tables. Responses are built with
+session. `sessionMethod` runs a method. Responses are built with
 go-tcg-storage's `method.MethodResponse`.
+
+Step 2d gives `sessionMethod` the access control of the SP: `authorize`
+looks up the AccessControl association of the call and evaluates its
+ACEs with the session's authorities, and a method without one fails with
+NOT_AUTHORIZED; GetACL checks the GetACLACL of the association it reads
+instead. The method then dispatches on the MethodID: Get, Set, Next,
+GetACL, Authenticate and Random. A session records the individual
+authorities it has authenticated, at StartSession through the
+HostSigningAuthority and HostChallenge and later with Authenticate, at
+most MaxAuthentications of them with Anybody, which every session has.
 
 Sessions extend this towards a handler per (InvokingUID, MethodUID):
 
@@ -182,7 +191,8 @@ spec section.
   extend the stream API in go-tcg-storage rather than open-coding it
   here.
 - **`table-store`**: you invoke handlers that mutate or read the store.
-  You pass in an authenticated principal; the store checks ACLs.
+  `TPer.authorize` checks the ACLs during dispatch, with the session's
+  authorities, and hands the granted columns to the handler.
 - **`pyrite-ssc`** registers the Pyrite-specific Session Manager/SP
   methods and enforces Pyrite-specific `Properties` minima.
 

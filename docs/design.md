@@ -122,11 +122,11 @@ other failure is an internal error.
 
 ### API
 
-Stage 1 needs only this, and step 2.0 adds `SSC` for the HELLO reply of
-the socket server:
+Stage 1 needs only this, step 2.0 adds `SSC` for the HELLO reply of the
+socket server, and step 2d the source of randomness that `New` takes:
 
 ```go
-func New(p Profile) (*TPer, error)
+func New(p Profile, random io.Reader) (*TPer, error)                             // random: step 2d
 func (t *TPer) Protocols() []uint8
 func (t *TPer) SSC() feature.FeatureCode                                          // step 2.0
 func (t *TPer) IFSend(proto uint8, comID uint16, data []byte) error
@@ -243,6 +243,23 @@ aborts the sessions of its ComID without CloseSession, and
 VERIFY_COMID_VALID reports a ComID with an open session as Associated
 (§3.3.3, §3.3.4.7.5).
 
+Step 2d adds the Admin SP in its Original Factory State (*Pyrite SSC*
+§4.2). An SP holds typed tables: a table has the columns of its
+description, each with a type from *Core Spec* §5.1.3, and its objects
+hold values of those types; cells that Pyrite leaves undefined hold none.
+The SP's AccessControl table maps a method on ThisSP, a table or an
+object to the ACEs that permit it, and an ACE is a postfix Boolean
+expression of authorities and the columns it grants (§5.3.4.3). A method
+without an association, or whose ACEs the session does not satisfy,
+fails with NOT_AUTHORIZED before the method checks its parameters, though
+an unexpected token in the parameter list fails it with
+INVALID_PARAMETER first (§3.2.2.4.2); Get returns the granted columns,
+and Set changes columns only if all are granted. Sessions authenticate password authorities at StartSession and
+with Authenticate; failed attempts count against the credential's
+TryLimit (§5.3.4.1). Random draws from the source of randomness that the
+front end passes to `New`. SID can enable TPER_RESET in TPerInfo; it then
+aborts all sessions and resets the stacks of all ComIDs.
+
 ### Concurrency
 
 One mutex guards all state, and the core starts no goroutines. Each
@@ -257,6 +274,11 @@ and `core.ComIDDiscoveryL0` in `pkg/core`. The core must not import either,
 because `pkg/drive` contains OS-specific drivers and `pkg/core` is host
 logic. Until go-tcg-storage offers these constants in a leaf package, the
 core declares the few it needs, with spec citations.
+
+The UIDs of tables, objects and ACEs come from go-tcg-storage's
+`pkg/core/uid`, and the column numbers and the values of enumerated
+types from its leaf package `pkg/core/schema`, which its host packages
+use as well (step 2d).
 
 ## Profiles
 
@@ -282,12 +304,20 @@ Here the profile starts as a Go type and grows with the stages:
   memory, so the TPer takes the host's properties as offered; Properties
   reports that as 2^32 − 1, the most one IF-RECV transfers. A limit makes it lower
   them to what the limit lets it send.
+- Step 2d: the values of the Admin SP that Pyrite leaves to the vendor:
+  the MSID, which C_PIN_SID starts with, the TryLimit of C_PIN_SID, and
+  the GUDID of TPerInfo (*Pyrite SSC* Tables 23 and 25). The defaults are
+  the MSID "TCG-STORAGE-SIMULATOR-MSID", no TryLimit, so that hosts that
+  try passwords never lock SID out, and a GUDID with the company ID
+  52-54-00, which QEMU uses for its emulated NVMe namespaces and the IEEE
+  has not assigned.
 - Validation enforces the profile-related SHALLs of the SSC: at least one
   ComID (*Pyrite SSC* Table 6), Overwrite Data Erase or Block Erase
-  supported, Crypto Erase not set (§3.1.1.5.2), and a receive buffer and
-  a response limit, unless there is none, of at least 2048 bytes
-  (Table 15).
-- Later stages add the MSID, shadow MBR support, ranges and authorities.
+  supported, Crypto Erase not set (§3.1.1.5.2), a receive buffer and a
+  response limit, unless there is none, of at least 2048 bytes
+  (Table 15), an MSID of at most 32 bytes, the size of the password type,
+  and a GUDID in the format of *Core Spec* Table 212.
+- Later stages add the PSID, shadow MBR support, ranges and authorities.
   Profile files, built-in profiles, `tper-setup` and the handshake
   requirements come with persistence.
 
@@ -405,7 +435,8 @@ Not planned in detail yet. From the drafts:
 
 Only the emulator persists; the in-process simulator stays in memory. The
 constraint for the stages before: TPer state stays plain data that can be
-serialised, and MSID and PSID generation uses injected randomness.
+serialised, and randomness, such as that of the Random method and of any
+generated MSID or PSID, comes from the source that the front end injects.
 
 ## Resets
 
