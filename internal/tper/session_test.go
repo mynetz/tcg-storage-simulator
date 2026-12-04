@@ -94,6 +94,49 @@ func TestEndOfSession(t *testing.T) {
 	}
 }
 
+// hexGetMSIDPIN is the hex of a Get on the PIN column of C_PIN_MSID, as
+// the Opal Application Note writes it (§3.2.3.2).
+const hexGetMSIDPIN = "F8 A8 00 00 00 0B 00 00 84 02 A8 00 00 00 06 00 00 00 16" +
+	"F0 F0 F2 03 03 F3 F2 04 03 F3 F1 F1" + hexStatusOK
+
+// TestSessionMethods invokes methods within a session. The SPs have no
+// tables and methods yet, so every method fails with NOT_AUTHORIZED and
+// an empty result list, unless the host aborts it, an unexpected token in
+// its parameters fails it with INVALID_PARAMETER, or an unexpected token
+// in its header fails it as well. The session stays open; End of Session
+// after a method ends it, after the method's response.
+//
+// Ref: Core Spec §3.2.2.4.2 items 3 and 4; §3.2.4.2; §3.3.7.1.5;
+// §5.1.5.2. TCG Storage Opal Family Test Cases v1.02, ETC-06.
+func TestSessionMethods(t *testing.T) {
+	tests := []struct {
+		name string
+		call string
+		resp string
+		open bool
+	}{
+		{"Get", hexGetMSIDPIN, "F0 F1 F9 F0 01 00 00 F1", true},
+		{"Properties within a session", propertiesCall(""), "F0 F1 F9 F0 01 00 00 F1", true},
+		{"aborted by the host", "F8 A8 00 00 00 0B 00 00 84 02 A8 00 00 00 06 00 00 00 16 F0 F1 F9 F0 3F 00 00 F1", "F0 F1 F9 F0 3F 00 00 F1", true},
+		{"unexpected token in the parameters", "F8 A8 00 00 00 0B 00 00 84 02 A8 00 00 00 06 00 00 00 16 F0 F9 F1" + hexStatusOK, "F0 F1 F9 F0 0C 00 00 F1", true},
+		{"End List after Call", "F8 F1 A8 00 00 00 0B 00 00 84 02 A8 00 00 00 06 00 00 00 16 F0 F1" + hexStatusOK, "F0 F1 F9 F0 01 00 00 F1", true},
+		{"End of Session after the method", hexGetMSIDPIN + "FA", "F0 F1 F9 F0 01 00 00 F1 FA", false},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			tp := newTPer(t)
+			startSession(t, tp, 0x1000, "82 10 00")
+			sendComPacket(t, tp, sessionComPacket(4096, 1, unhex(t, tc.call)))
+			if got, want := recvComPacket(t, tp, 2048), sessionComPacket(4096, 1, unhex(t, tc.resp)); !bytes.Equal(got, want) {
+				t.Errorf("IF-RECV =\n% x\nwant\n% x", got, want)
+			}
+			if open := len(tp.sessions) == 1; open != tc.open {
+				t.Errorf("session open = %t, want %t", open, tc.open)
+			}
+		})
+	}
+}
+
 // TestSessionPacketDiscarded sends End of Session in Packets that name no
 // open session on the ComID. The TPer cannot resolve their session, so it
 // discards them, and the session stays open.

@@ -115,12 +115,16 @@ func TestParseCall(t *testing.T) {
 		{
 			name: "tokens after the call",
 			data: "F8" + hexSMUID + hexProperties + "F0 F1" + hexStatusOK + "F8 01 F1",
-			want: call{invokingID: smuid, methodID: properties, params: list{}},
+			want: call{invokingID: smuid, methodID: properties, params: list{}, end: 11},
 		},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			got, err := parseCall(tokensOf(t, tc.data))
+			toks := tokensOf(t, tc.data)
+			if tc.want.end == 0 {
+				tc.want.end = len(toks)
+			}
+			got, err := parseCall(toks)
 			if err != nil || !reflect.DeepEqual(got, tc.want) {
 				t.Errorf("parseCall = %#v, %v; want %#v", got, err, tc.want)
 			}
@@ -128,30 +132,37 @@ func TestParseCall(t *testing.T) {
 	}
 }
 
-// TestParseCallIgnored parses payloads whose method call the TPer ignores
-// on a control session: tokens before the call, unexpected tokens in its
-// header or status list, and calls that end early.
+// TestParseCallIgnored parses payloads without a complete method call:
+// tokens before the call, unexpected tokens in its header or status list,
+// and calls that end early. A control session ignores them all; a regular
+// session fails a call with an unexpected token in its header and aborts
+// the session for the others.
 //
 // Ref: Core Spec §3.2.2.4.2 items 2, 3 and 5; §3.3.10.3 a.
 func TestParseCallIgnored(t *testing.T) {
-	tests := map[string]string{
-		"empty payload":               "",
-		"token before the call":       "01 F8" + hexSMUID + hexProperties + "F0 F1" + hexStatusOK,
-		"integer as InvokingID":       "F8 01" + hexProperties + "F0 F1" + hexStatusOK,
-		"InvokingID of 7 bytes":       "F8 A7 00 00 00 00 00 00 00" + hexProperties + "F0 F1" + hexStatusOK,
-		"no parameter list":           "F8" + hexSMUID + hexProperties + hexStatusOK,
-		"parameter list not closed":   "F8" + hexSMUID + hexProperties + "F0 01",
-		"no End of Data":              "F8" + hexSMUID + hexProperties + "F0 F1 F0 00 00 00 F1",
-		"no status list":              "F8" + hexSMUID + hexProperties + "F0 F1 F9",
-		"status list not closed":      "F8" + hexSMUID + hexProperties + "F0 F1 F9 F0 00 00 00",
-		"empty status list":           "F8" + hexSMUID + hexProperties + "F0 F1 F9 F0 F1",
-		"byte sequence in the status": "F8" + hexSMUID + hexProperties + "F0 F1 F9 F0 A1 00 00 00 F1",
-		"list in the status":          "F8" + hexSMUID + hexProperties + "F0 F1 F9 F0 00 F0 F1 00 F1",
+	tests := map[string]struct {
+		data string
+		err  error
+	}{
+		"empty payload":               {"", errNoCall},
+		"token before the call":       {"01 F8" + hexSMUID + hexProperties + "F0 F1" + hexStatusOK, errNoCall},
+		"Call alone":                  {"F8", errNoCall},
+		"integer as InvokingID":       {"F8 01" + hexProperties + "F0 F1" + hexStatusOK, errHeader},
+		"InvokingID of 7 bytes":       {"F8 A7 00 00 00 00 00 00 00" + hexProperties + "F0 F1" + hexStatusOK, errHeader},
+		"End List after Call":         {"F8 F1" + hexSMUID + hexProperties + "F0 F1" + hexStatusOK, errHeader},
+		"no parameter list":           {"F8" + hexSMUID + hexProperties + hexStatusOK, errHeader},
+		"parameter list not closed":   {"F8" + hexSMUID + hexProperties + "F0 01", errNoCall},
+		"no End of Data":              {"F8" + hexSMUID + hexProperties + "F0 F1 F0 00 00 00 F1", errNoCall},
+		"no status list":              {"F8" + hexSMUID + hexProperties + "F0 F1 F9", errNoCall},
+		"status list not closed":      {"F8" + hexSMUID + hexProperties + "F0 F1 F9 F0 00 00 00", errNoCall},
+		"empty status list":           {"F8" + hexSMUID + hexProperties + "F0 F1 F9 F0 F1", errNoCall},
+		"byte sequence in the status": {"F8" + hexSMUID + hexProperties + "F0 F1 F9 F0 A1 00 00 00 F1", errNoCall},
+		"list in the status":          {"F8" + hexSMUID + hexProperties + "F0 F1 F9 F0 00 F0 F1 00 F1", errNoCall},
 	}
-	for name, data := range tests {
+	for name, tc := range tests {
 		t.Run(name, func(t *testing.T) {
-			if got, err := parseCall(tokensOf(t, data)); !errors.Is(err, errNoCall) {
-				t.Errorf("parseCall = %#v, %v; want %v", got, err, errNoCall)
+			if got, err := parseCall(tokensOf(t, tc.data)); !errors.Is(err, tc.err) {
+				t.Errorf("parseCall = %#v, %v; want %v", got, err, tc.err)
 			}
 		})
 	}
@@ -179,8 +190,9 @@ func TestParseCallParams(t *testing.T) {
 	for name, params := range tests {
 		t.Run(name, func(t *testing.T) {
 			data := "F8" + hexSMUID + hexProperties + "F0 " + params + " F1 F9 F0 05 00 00 F1"
-			got, err := parseCall(tokensOf(t, data))
-			want := call{invokingID: smuid, methodID: properties, status: 5}
+			toks := tokensOf(t, data)
+			got, err := parseCall(toks)
+			want := call{invokingID: smuid, methodID: properties, status: 5, end: len(toks)}
 			if !errors.Is(err, errParams) || !reflect.DeepEqual(got, want) {
 				t.Errorf("parseCall = %#v, %v; want %#v, %v", got, err, want, errParams)
 			}

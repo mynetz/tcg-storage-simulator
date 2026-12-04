@@ -145,8 +145,8 @@ func (t *TPer) controlSession(comID uint16, st *comIDState, p packet.Packet) (*r
 //   - s: the session.
 //   - p: the Packet.
 //
-// Returns the reply in a Packet of the session, or nil if the TPer sends
-// none.
+// Returns the reply in a Packet of the session, nil if the TPer sends
+// none, or an error of go-tcg-storage's encoder, which would be a bug.
 //
 // The TPer takes a Packet with one Data SubPacket. It ignores other
 // Packets for now.
@@ -159,9 +159,9 @@ func (t *TPer) regularSession(s *session, p packet.Packet) (*reply, error) {
 	if err != nil || len(subs) != 1 || subs[0].Kind != packet.KindData {
 		return nil, nil
 	}
-	tokens := t.sessionData(s, subs[0].Data)
-	if tokens == nil {
-		return nil, nil
+	tokens, err := t.sessionData(s, subs[0].Data)
+	if err != nil || tokens == nil {
+		return nil, err
 	}
 	return &reply{tsn: s.tsn, hsn: s.hsn, tokens: tokens}, nil
 }

@@ -9,6 +9,7 @@ import (
 	"github.com/open-source-firmware/go-tcg-storage/pkg/core"
 	"github.com/open-source-firmware/go-tcg-storage/pkg/core/feature"
 	"github.com/open-source-firmware/go-tcg-storage/pkg/core/method"
+	"github.com/open-source-firmware/go-tcg-storage/pkg/core/table"
 	"github.com/open-source-firmware/go-tcg-storage/pkg/core/uid"
 	"github.com/open-source-firmware/go-tcg-storage/pkg/drive"
 )
@@ -183,8 +184,10 @@ func controlSession(t *testing.T) *core.ControlSession {
 
 // TestGoTCGStorageSessions opens and closes sessions with go-tcg-storage's
 // ControlSession.NewSession and Session.Close. A session to the Admin SP
-// opens with a TSN outside the reserved range, and a second one fails
-// with NO_SESSIONS_AVAILABLE, as the TPer supports one at a time. Once
+// opens with a TSN outside the reserved range. Reading the MSID fails
+// with NOT_AUTHORIZED, because the Admin SP has no tables before step 2d.
+// A second session fails with NO_SESSIONS_AVAILABLE, as the TPer supports
+// one at a time. Once
 // the first is closed, the next opens with another TSN. A session to the
 // Locking SP, which is Manufactured-Inactive, fails with
 // INVALID_PARAMETER.
@@ -200,6 +203,9 @@ func TestGoTCGStorageSessions(t *testing.T) {
 	}
 	if s.TSN < 4096 {
 		t.Errorf("TSN = %d, want at least 4096", s.TSN)
+	}
+	if _, err := table.Admin_C_PIN_MSID_GetPIN(s); !errors.Is(err, method.ErrMethodStatusNotAuthorized) {
+		t.Errorf("Admin_C_PIN_MSID_GetPIN error = %v, want %v until step 2d", err, method.ErrMethodStatusNotAuthorized)
 	}
 	if _, err := cs.NewSession(uid.AdminSP); !errors.Is(err, method.ErrMethodStatusNoSessionsAvailable) {
 		t.Errorf("second NewSession(Admin SP) error = %v, want %v", err, method.ErrMethodStatusNoSessionsAvailable)

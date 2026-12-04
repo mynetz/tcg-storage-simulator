@@ -2,6 +2,7 @@ package tper
 
 import (
 	"errors"
+	"fmt"
 	"math"
 	"slices"
 
@@ -64,7 +65,7 @@ func (t *TPer) sessionManager(comID uint16, st *comIDState, data []byte) ([]byte
 		return nil, nil
 	}
 	c, err := parseCall(toks)
-	if errors.Is(err, errNoCall) || c.invokingID != [8]byte(uid.InvokeIDSMU) {
+	if errors.Is(err, errNoCall) || errors.Is(err, errHeader) || c.invokingID != [8]byte(uid.InvokeIDSMU) {
 		return nil, nil
 	}
 	switch uid.MethodID(c.methodID) {
@@ -281,23 +282,92 @@ func syncSession(hsn uint64, tsn uint32, status method.Status) ([]byte, error) {
 //   - s: the session.
 //   - data: the data of the SubPacket.
 //
-// Returns the tokens of the reply, or nil if the TPer sends none.
+// Returns the tokens of the reply, nil if the TPer sends none, or an
+// error of go-tcg-storage's encoder, which would be a bug.
 //
-// End of Session ends the session successfully: the TPer answers with an
-// End of Session token of its own and releases the session. It ignores
-// the tokens after End of Session, and any other data for now.
+// The data holds a method, End of Session, or a method followed by End of
+// Session. The TPer answers every method within a session (Core Spec
+// §3.2.4.2): a method whose header holds an unexpected token fails with
+// NOT_AUTHORIZED and an empty result list (§3.2.2.4.2 item 3), a method
+// whose parameters hold one fails with INVALID_PARAMETER (item 4), and a
+// method that the host aborts fails with the host's status. End of
+// Session ends the session successfully: the TPer answers with an End of
+// Session token of its own, after the response to the method if there is
+// one, and releases the session (§3.3.7.1.5). It ignores the tokens after
+// End of Session, and any other data for now.
 //
 // The caller holds t.mu.
 //
-// Ref: Core Spec §3.2.2.3.3.3 "End of Session"; §3.3.7.1.5 "Ending
-// Sessions".
-func (t *TPer) sessionData(s *session, data []byte) []byte {
+// Ref: Core Spec §3.2.2.3.3.3 "End of Session"; §3.2.2.4.2; §3.2.4.2;
+// §3.3.7.1.5 "Ending Sessions".
+func (t *TPer) sessionData(s *session, data []byte) ([]byte, error) {
 	toks, ok := payloadTokens(data)
-	if !ok || len(toks) == 0 || !isToken(toks[0], stream.EndOfSession) {
-		return nil
+	if !ok || len(toks) == 0 {
+		return nil, nil
 	}
-	t.closeSession(s)
-	return stream.Token(stream.EndOfSession)
+	if isToken(toks[0], stream.EndOfSession) {
+		t.closeSession(s)
+		return stream.Token(stream.EndOfSession), nil
+	}
+	c, err := parseCall(toks)
+	var resp []byte
+	switch {
+	case errors.Is(err, errHeader):
+		return methodResponse(method.StatusNotAuthorized)
+	case errors.Is(err, errNoCall):
+		return nil, nil
+	case c.status != uint64(method.StatusSuccess):
+		resp, err = methodResponse(method.Status(c.status))
+	case err != nil:
+		resp, err = methodResponse(method.StatusInvalidParameter)
+	default:
+		resp, err = t.sessionMethod(s, c)
+	}
+	if err != nil {
+		return nil, err
+	}
+	if c.end < len(toks) && isToken(toks[c.end], stream.EndOfSession) {
+		t.closeSession(s)
+		resp = append(resp, stream.Token(stream.EndOfSession)...)
+	}
+	return resp, nil
+}
+
+// sessionMethod runs a method that the host invokes within a session.
+//
+// Parameters:
+//   - s: the session.
+//   - c: the call.
+//
+// Returns the tokens of the response, or an error of go-tcg-storage's
+// encoder, which would be a bug.
+//
+// The SPs have no tables and methods yet, so no row of an AccessControl
+// table grants a method, and every method fails with NOT_AUTHORIZED and
+// an empty result list. Steps 2d and 2e add them.
+//
+// Ref: Core Spec §3.2.4.2; §5.1.5.2 "NOT_AUTHORIZED".
+func (t *TPer) sessionMethod(_ *session, _ call) ([]byte, error) {
+	return methodResponse(method.StatusNotAuthorized)
+}
+
+// methodResponse encodes the response to a method invoked within a
+// session that returns no results.
+//
+// Parameters:
+//   - status: the status of the method.
+//
+// Returns the tokens of the response: an empty result list, End of Data
+// and the status list; or an error of go-tcg-storage's encoder, which
+// would be a bug.
+//
+// Ref: Core Spec §3.2.4.2 "Method Encoding".
+func methodResponse(status method.Status) ([]byte, error) {
+	b, err := method.NewMethodResponse().MarshalBinaryWithStatus(status)
+	if err != nil {
+		return nil, fmt.Errorf("tper: encode a method response: %w", err)
+	}
+	return b, nil
 }
 
 // closeSession releases an open session, so that its TSN and the
