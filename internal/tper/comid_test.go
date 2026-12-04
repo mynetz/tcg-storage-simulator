@@ -96,6 +96,65 @@ func TestVerifyComIDValid(t *testing.T) {
 	}
 }
 
+// TestVerifyComIDValidAssociated verifies two ComIDs while a session is
+// open on the first: it is Associated, the second Issued. Once the
+// session ends, the first is Issued again.
+//
+// Ref: Core Spec §3.3.3, §3.3.3.1; §3.3.4.7.4, Table 33.
+func TestVerifyComIDValidAssociated(t *testing.T) {
+	p := Pyrite()
+	p.NumComIDs = 2
+	tp, err := New(p)
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	verify := func(comID uint16, state byte) {
+		t.Helper()
+		send(t, tp, 0x1000, request(comID, 0x0000, 1))
+		if got, want := receive(t, tp, 0x1000, 512), verifyResponse(comID, 0x0000, state); !bytes.Equal(got, want) {
+			t.Errorf("GET_COMID_RESPONSE for 0x%04x =\n% x\nwant\n% x", comID, got, want)
+		}
+	}
+	startSession(t, tp, 0x1000, "82 10 00")
+	verify(0x1000, 0x03) // Associated
+	verify(0x1001, 0x02) // Issued
+	sendComPacket(t, tp, sessionComPacket(4096, 1, []byte{0xFA}))
+	recvComPacket(t, tp, 2048)
+	verify(0x1000, 0x02) // Issued
+}
+
+// TestStackResetSessions resets the stacks of two ComIDs while a session
+// is open on the first. Resetting the second leaves the session open;
+// resetting the first aborts it without a CloseSession, so that the
+// ComID has no response and is Issued again.
+//
+// Ref: Core Spec §3.3.3.1; §3.3.4.7.5 item 1, Table 36. TCG Storage Opal
+// Family Test Cases v1.02, SPF-11.
+func TestStackResetSessions(t *testing.T) {
+	p := Pyrite()
+	p.NumComIDs = 2
+	tp, err := New(p)
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	startSession(t, tp, 0x1000, "82 10 00")
+	send(t, tp, 0x1000, request(0x1001, 0x0000, 2))
+	if len(tp.sessions) != 1 {
+		t.Errorf("sessions after resetting the other ComID = %+v, want the open session", tp.sessions)
+	}
+	send(t, tp, 0x1000, request(0x1000, 0x0000, 2))
+	if got := receive(t, tp, 0x1000, 512); !bytes.Equal(got, stackResetResponse) {
+		t.Errorf("GET_COMID_RESPONSE = % x, want % x", got, stackResetResponse)
+	}
+	if len(tp.sessions) != 0 {
+		t.Errorf("sessions after STACK_RESET = %+v, want none", tp.sessions)
+	}
+	if got := recvComPacket(t, tp, 2048); !bytes.Equal(got, emptyComPacket1000) {
+		t.Errorf("IF-RECV after STACK_RESET = % x, want % x", got, emptyComPacket1000)
+	}
+	startSession(t, tp, 0x1000, "82 10 01")
+}
+
 // TestVerifyComIDValidInvalid verifies Extended ComIDs that the TPer never
 // issued. The request goes to the base ComID, and the response names the
 // verified Extended ComID.

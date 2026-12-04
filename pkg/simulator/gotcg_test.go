@@ -228,6 +228,25 @@ func TestGoTCGStorageSessions(t *testing.T) {
 	}
 }
 
+// TestGoTCGStorageLeftSession leaves a session open, as go-tcg-storage's
+// tools do when they fail, and opens a control session again, whose
+// STACK_RESET aborts the session. A new session then opens.
+//
+// Ref: Core Spec §3.3.4.7.5 item 1.
+func TestGoTCGStorageLeftSession(t *testing.T) {
+	c := openCore(t)
+	for i := range 2 {
+		cs, err := core.NewControlSession(c.DriveIntf, c.Level0Discovery,
+			core.WithComID(core.ComID(c.PyriteV2.BaseComID)), core.WithReceiveTimeout(0, 0))
+		if err != nil {
+			t.Fatalf("core.NewControlSession #%d: %v", i+1, err)
+		}
+		if _, err := cs.NewSession(uid.AdminSP); err != nil {
+			t.Fatalf("NewSession(Admin SP) #%d: %v", i+1, err)
+		}
+	}
+}
+
 // TestGoTCGStorageSecurityProtocols checks the security protocols that
 // go-tcg-storage finds: 0x00, 0x01 and 0x02, which every SSC requires.
 //
