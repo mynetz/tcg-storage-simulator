@@ -100,12 +100,10 @@ func TestSSC(t *testing.T) {
 //
 // Ref: Pyrite SSC v2.01 §3.1.1.4, Table 6; §3.1.1.5, Table 7.
 func TestLevel0DiscoveryProfile(t *testing.T) {
-	tp, err := New(Profile{
-		BaseComID:             0x07FE,
-		NumComIDs:             2,
-		MaxComPacketSize:      2048,
-		DataRemovalMechanisms: feature.DataRemovalBlockErase | feature.DataRemovalUnmap,
-	})
+	p := Pyrite()
+	p.BaseComID, p.NumComIDs = 0x07FE, 2
+	p.DataRemovalMechanisms = feature.DataRemovalBlockErase | feature.DataRemovalUnmap
+	tp, err := New(p)
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}

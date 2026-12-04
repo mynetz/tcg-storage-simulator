@@ -7,6 +7,7 @@ import (
 	"slices"
 
 	"github.com/open-source-firmware/go-tcg-storage/pkg/core/method"
+	"github.com/open-source-firmware/go-tcg-storage/pkg/core/schema"
 	"github.com/open-source-firmware/go-tcg-storage/pkg/core/stream"
 	"github.com/open-source-firmware/go-tcg-storage/pkg/core/uid"
 )
@@ -241,7 +242,7 @@ func (t *TPer) admitSession(args startSessionArgs) method.Status {
 	switch {
 	case !args.write:
 		return method.StatusInvalidParameter
-	case sp == nil || sp.lifeCycle != manufactured:
+	case sp == nil || t.lifeCycle(sp) != schema.LifeCycleStateManufactured:
 		return method.StatusInvalidParameter
 	case len(t.sessions) >= maxSessions:
 		return method.StatusNoSessionsAvailable

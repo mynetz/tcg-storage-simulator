@@ -53,7 +53,7 @@ func New(p Profile) (*TPer, error) {
 	if err := p.validate(); err != nil {
 		return nil, err
 	}
-	t := &TPer{profile: p, comIDs: make([]comIDState, p.NumComIDs), sps: factorySPs(), nextTSN: firstTSN}
+	t := &TPer{profile: p, comIDs: make([]comIDState, p.NumComIDs), sps: factorySPs(p), nextTSN: firstTSN}
 	for i := range t.comIDs {
 		t.comIDs[i] = newComIDState()
 	}
