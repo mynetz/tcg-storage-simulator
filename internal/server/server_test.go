@@ -8,6 +8,7 @@ import (
 	"io"
 	"log/slog"
 	"math"
+	"math/rand/v2"
 	"net"
 	"os"
 	"path/filepath"
@@ -25,7 +26,7 @@ import (
 // logs to the test log.
 func newServer(t *testing.T) *Server {
 	t.Helper()
-	tp, err := tper.New(tper.Pyrite())
+	tp, err := tper.New(tper.Pyrite(), rand.NewChaCha8([32]byte{}))
 	if err != nil {
 		t.Fatalf("tper.New: %v", err)
 	}
@@ -257,7 +258,7 @@ func TestRequestsBeforeHello(t *testing.T) {
 //
 // Ref: Core Spec §3.3.6.2.
 func TestIFRecv(t *testing.T) {
-	tp, err := tper.New(tper.Pyrite())
+	tp, err := tper.New(tper.Pyrite(), rand.NewChaCha8([32]byte{}))
 	if err != nil {
 		t.Fatalf("tper.New: %v", err)
 	}

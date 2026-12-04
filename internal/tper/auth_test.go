@@ -247,7 +247,7 @@ func TestStartSessionAuthorityFailures(t *testing.T) {
 func TestTryLimit(t *testing.T) {
 	p := Pyrite()
 	p.SIDTryLimit = 2
-	tp, err := New(p)
+	tp, err := New(p, &countingReader{})
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}
@@ -284,7 +284,7 @@ func TestTryLimit(t *testing.T) {
 func TestTriesReset(t *testing.T) {
 	p := Pyrite()
 	p.SIDTryLimit = 3
-	tp, err := New(p)
+	tp, err := New(p, &countingReader{})
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}

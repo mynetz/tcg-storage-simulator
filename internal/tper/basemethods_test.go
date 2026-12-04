@@ -463,7 +463,7 @@ func TestSetAsAnybody(t *testing.T) {
 func TestSetPIN(t *testing.T) {
 	p := Pyrite()
 	p.SIDTryLimit = 5
-	tp, err := New(p)
+	tp, err := New(p, &countingReader{})
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}

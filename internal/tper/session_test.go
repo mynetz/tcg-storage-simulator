@@ -259,7 +259,7 @@ func TestSessionPacketDiscarded(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			p := Pyrite()
 			p.NumComIDs = 2
-			tp, err := New(p)
+			tp, err := New(p, &countingReader{})
 			if err != nil {
 				t.Fatalf("New: %v", err)
 			}
@@ -384,7 +384,7 @@ func TestStartSessionIgnored(t *testing.T) {
 func TestStartSessionLimit(t *testing.T) {
 	p := Pyrite()
 	p.NumComIDs = 2
-	tp, err := New(p)
+	tp, err := New(p, &countingReader{})
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}

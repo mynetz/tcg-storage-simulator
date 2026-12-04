@@ -6,6 +6,7 @@ import (
 	"io"
 	"log/slog"
 	"math"
+	"math/rand/v2"
 	"testing"
 
 	"github.com/mynetz/tcg-storage-simulator/internal/tper"
@@ -43,7 +44,7 @@ func FuzzServeConn(f *testing.F) {
 		frame(tpersock.TypeIFRecv, 2, tpersock.IFRecv{Protocol: 0x01, SPSP: 0x0001, AllocLength: math.MaxUint32}),
 	}, nil))
 	f.Fuzz(func(t *testing.T, stream []byte) {
-		tp, err := tper.New(tper.Pyrite())
+		tp, err := tper.New(tper.Pyrite(), rand.NewChaCha8([32]byte{}))
 		if err != nil {
 			t.Fatalf("tper.New: %v", err)
 		}

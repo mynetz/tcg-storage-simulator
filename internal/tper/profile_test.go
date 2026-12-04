@@ -90,9 +90,12 @@ func TestProfileValidate(t *testing.T) {
 }
 
 // TestNewInvalidProfile checks that New refuses a profile that violates
-// the SSC.
+// the SSC, and a TPer without a source of randomness.
 func TestNewInvalidProfile(t *testing.T) {
-	if _, err := New(Profile{}); !errors.Is(err, ErrInvalidProfile) {
+	if _, err := New(Profile{}, &countingReader{}); !errors.Is(err, ErrInvalidProfile) {
 		t.Errorf("New(Profile{}) error = %v, want %v", err, ErrInvalidProfile)
+	}
+	if _, err := New(Pyrite(), nil); err == nil {
+		t.Errorf("New without a source of randomness succeeds")
 	}
 }

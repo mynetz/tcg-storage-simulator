@@ -1,6 +1,7 @@
 package simulator
 
 import (
+	"crypto/rand"
 	"errors"
 	"math"
 	"sync/atomic"
@@ -34,12 +35,13 @@ var _ drive.DriveIntf = (*Simulator)(nil)
 // New returns a simulated Pyrite SSC 2.01 drive in its factory state.
 //
 // Returns the drive, or an error if the core rejects the drive's profile,
-// which would be a bug.
+// which would be a bug. The drive draws the bytes of its Random method
+// from crypto/rand.
 //
 // go-tcg-storage's tests call New, so its signature changes only in ways
 // that keep existing calls compiling.
 func New() (*Simulator, error) {
-	t, err := tper.New(tper.Pyrite())
+	t, err := tper.New(tper.Pyrite(), rand.Reader)
 	if err != nil {
 		return nil, err
 	}

@@ -271,7 +271,7 @@ func responseProperties(t *testing.T, resp []byte) (tper, host map[string]uint64
 func TestPropertiesBuffer(t *testing.T) {
 	p := Pyrite()
 	p.MaxComPacketSize = 64 << 10
-	tp, err := New(p)
+	tp, err := New(p, &countingReader{})
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}
@@ -314,7 +314,7 @@ func TestPropertiesBuffer(t *testing.T) {
 func TestPropertiesResponseLimit(t *testing.T) {
 	p := Pyrite()
 	p.MaxResponseComPacketSize = 4096
-	tp, err := New(p)
+	tp, err := New(p, &countingReader{})
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}
@@ -342,7 +342,7 @@ func TestPropertiesResponseLimit(t *testing.T) {
 func TestPropertiesPerComID(t *testing.T) {
 	p := Pyrite()
 	p.NumComIDs = 2
-	tp, err := New(p)
+	tp, err := New(p, &countingReader{})
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}

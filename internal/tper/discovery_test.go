@@ -103,7 +103,7 @@ func TestLevel0DiscoveryProfile(t *testing.T) {
 	p := Pyrite()
 	p.BaseComID, p.NumComIDs = 0x07FE, 2
 	p.DataRemovalMechanisms = feature.DataRemovalBlockErase | feature.DataRemovalUnmap
-	tp, err := New(p)
+	tp, err := New(p, &countingReader{})
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}

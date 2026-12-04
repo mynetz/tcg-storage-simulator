@@ -6,11 +6,26 @@ import (
 	"testing"
 )
 
+// countingReader is the source of randomness of the TPers of the tests:
+// it returns the bytes 0x00, 0x01 and so on, and starts again after 0xFF,
+// so that random bytes are known and never repeat within 256 bytes.
+type countingReader struct {
+	next byte
+}
+
+func (r *countingReader) Read(p []byte) (int, error) {
+	for i := range p {
+		p[i] = r.next
+		r.next++
+	}
+	return len(p), nil
+}
+
 // newTPer returns a TPer with the default profile and fails the test if
 // that is not possible.
 func newTPer(t *testing.T) *TPer {
 	t.Helper()
-	tp, err := New(Pyrite())
+	tp, err := New(Pyrite(), &countingReader{})
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}

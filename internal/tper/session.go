@@ -410,6 +410,8 @@ func (t *TPer) sessionMethod(s *session, c call) ([]byte, error) {
 		return t.next(s, c)
 	case uid.OpalAuthenticate:
 		return t.authenticateMethod(s, c)
+	case uid.OpalRandom:
+		return t.randomMethod(c)
 	default:
 		return methodResponse(method.StatusNotAuthorized)
 	}

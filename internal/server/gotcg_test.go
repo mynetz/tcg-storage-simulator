@@ -3,6 +3,7 @@ package server_test
 import (
 	"context"
 	"log/slog"
+	"math/rand/v2"
 	"net"
 	"os"
 	"path/filepath"
@@ -33,7 +34,7 @@ import (
 // the path of a UNIX socket is limited to about 100 bytes.
 func serve(t *testing.T) string {
 	t.Helper()
-	tp, err := tper.New(tper.Pyrite())
+	tp, err := tper.New(tper.Pyrite(), rand.NewChaCha8([32]byte{}))
 	if err != nil {
 		t.Fatalf("tper.New: %v", err)
 	}
