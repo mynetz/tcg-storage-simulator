@@ -9,4 +9,4 @@ require (
 	golang.org/x/sys v0.49.0 // indirect
 )
 
-replace github.com/open-source-firmware/go-tcg-storage => github.com/mynetz/go-tcg-storage v0.0.0-20261204155820-ddc2089ce80f
+replace github.com/open-source-firmware/go-tcg-storage => github.com/mynetz/go-tcg-storage v0.0.0-20261204171824-27261e121f6e
