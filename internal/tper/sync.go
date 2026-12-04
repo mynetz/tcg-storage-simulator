@@ -3,7 +3,9 @@ package tper
 import (
 	"fmt"
 
+	"github.com/open-source-firmware/go-tcg-storage/pkg/core/method"
 	"github.com/open-source-firmware/go-tcg-storage/pkg/core/packet"
+	"github.com/open-source-firmware/go-tcg-storage/pkg/core/uid"
 )
 
 // minComPacketSize is the smallest buffer that Pyrite allows, both for
@@ -145,25 +147,78 @@ func (t *TPer) controlSession(comID uint16, st *comIDState, p packet.Packet) (*r
 //   - s: the session.
 //   - p: the Packet.
 //
-// Returns the reply in a Packet of the session, nil if the TPer sends
-// none, or an error of go-tcg-storage's encoder, which would be a bug.
+// Returns the reply, nil if the TPer sends none, or an error of
+// go-tcg-storage's encoder, which would be a bug.
 //
-// The TPer takes a Packet with one Data SubPacket. It ignores other
-// Packets for now.
+// The TPer runs the data of a Packet with one Data SubPacket in the
+// session and answers in a Packet of the session. It ignores a Packet
+// with one Credit Control SubPacket, as the synchronous protocol does
+// (Core Spec §5.2.2.4.1.11), and an empty Packet has no response
+// (§3.3.10.6 S2:S1 d).
+//
+// The TPer aborts the session over an error in a Packet that it resolved
+// to the session: SubPackets that do not decode or that are of an unknown
+// kind (§3.3.10.7 b), more SubPackets than its MaxSubpackets of 1
+// (§5.2.2.4.1.1), and the errors in the data that sessionData finds
+// (Pyrite SSC §3.3.4.1.3). It answers the IF-SEND with CloseSession,
+// which it may prepare for retrieval by the host (§3.3.10.7 b; Pyrite SSC
+// §4.1.1.4), unless the data completed a method before the error: then
+// the answer is the method's response, which the TPer sends as it must
+// (§3.2.2.4).
 //
 // The caller holds t.mu.
 //
-// Ref: Core Spec §3.2.3; §3.3.7.1; §5.2.2.4.1.
+// Ref: Core Spec §3.2.3; §3.3.7.1; §3.3.10.7; §5.2.2.4.1; Pyrite SSC
+// v2.01 §3.3.4.1.3.
 func (t *TPer) regularSession(s *session, p packet.Packet) (*reply, error) {
 	subs, err := p.SubPackets()
-	if err != nil || len(subs) != 1 || subs[0].Kind != packet.KindData {
+	switch {
+	case err != nil || len(subs) > 1:
+		return t.abortSession(s)
+	case len(subs) == 0 || subs[0].Kind == packet.KindCreditControl:
+		return nil, nil
+	case subs[0].Kind != packet.KindData:
+		return t.abortSession(s)
+	}
+	tokens, abort, err := t.sessionData(s, subs[0].Data)
+	switch {
+	case err != nil:
+		return nil, err
+	case abort && tokens == nil:
+		return t.abortSession(s)
+	case abort:
+		t.closeSession(s)
+	case tokens == nil:
 		return nil, nil
 	}
-	tokens, err := t.sessionData(s, subs[0].Data)
-	if err != nil || tokens == nil {
+	return &reply{tsn: s.tsn, hsn: s.hsn, tokens: tokens}, nil
+}
+
+// abortSession aborts a session over an error in one of its payloads.
+//
+// Parameters:
+//   - s: the session.
+//
+// Returns the reply, CloseSession on the control session, or an error of
+// go-tcg-storage's encoder, which would be a bug.
+//
+// CloseSession names the session by its HSN and TSN, in that order, and
+// travels on the control session, as Session Manager methods do.
+//
+// The caller holds t.mu.
+//
+// Ref: Core Spec §3.3.7.1.5; §5.2.3.5 "CloseSession"; Pyrite SSC v2.01
+// §3.3.4.1.3; §4.1.1.4.
+func (t *TPer) abortSession(s *session) (*reply, error) {
+	t.closeSession(s)
+	mc := method.NewMethodCall(uid.InvokeIDSMU, uid.MethodIDSMCloseSession, 0)
+	mc.UInt(uint(s.hsn))
+	mc.UInt(uint(s.tsn))
+	tokens, err := marshalResponse(mc, method.StatusSuccess)
+	if err != nil {
 		return nil, err
 	}
-	return &reply{tsn: s.tsn, hsn: s.hsn, tokens: tokens}, nil
+	return &reply{tokens: tokens}, nil
 }
 
 // responseComPacket frames a reply.

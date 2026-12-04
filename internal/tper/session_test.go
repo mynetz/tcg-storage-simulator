@@ -118,6 +118,7 @@ func TestSessionMethods(t *testing.T) {
 		{"Get", hexGetMSIDPIN, "F0 F1 F9 F0 01 00 00 F1", true},
 		{"Properties within a session", propertiesCall(""), "F0 F1 F9 F0 01 00 00 F1", true},
 		{"aborted by the host", "F8 A8 00 00 00 0B 00 00 84 02 A8 00 00 00 06 00 00 00 16 F0 F1 F9 F0 3F 00 00 F1", "F0 F1 F9 F0 3F 00 00 F1", true},
+		{"aborted with a wide status", "F8 A8 00 00 00 0B 00 00 84 02 A8 00 00 00 06 00 00 00 16 F0 F1 F9 F0 87 30 30 30 30 30 30 30 F1", "F0 F1 F9 F0 88 00 30 30 30 30 30 30 30 00 00 F1", true},
 		{"unexpected token in the parameters", "F8 A8 00 00 00 0B 00 00 84 02 A8 00 00 00 06 00 00 00 16 F0 F9 F1" + hexStatusOK, "F0 F1 F9 F0 0C 00 00 F1", true},
 		{"End List after Call", "F8 F1 A8 00 00 00 0B 00 00 84 02 A8 00 00 00 06 00 00 00 16 F0 F1" + hexStatusOK, "F0 F1 F9 F0 01 00 00 F1", true},
 		{"End of Session after the method", hexGetMSIDPIN + "FA", "F0 F1 F9 F0 01 00 00 F1 FA", false},
@@ -137,6 +138,99 @@ func TestSessionMethods(t *testing.T) {
 	}
 }
 
+// hexCloseSession is the hex of the CloseSession with which the TPer
+// aborts the session that startSession opens, written from Core Spec
+// §5.2.3.5: the HSN first, then the TSN.
+const hexCloseSession = "F8" + hexSMUID + " A8 00 00 00 00 00 00 FF 06 F0 01 82 10 00 F1" + hexStatusOK
+
+// TestSessionAbort sends payloads with errors to an open session. The
+// TPer aborts the session and answers with CloseSession on the control
+// session, unless a method completed before the error: then it answers
+// with the method's response in a Packet of the session.
+//
+// Ref: Core Spec §3.2.2.4.1; §3.2.2.4.2 items 2 and 5; §3.3.7.1.5;
+// §3.3.10.3 a; §3.3.10.7 b; §5.2.2.4.1.1; §5.2.2.4.1.7; §5.2.3.5; Pyrite
+// SSC v2.01 §3.3.4.1.3; §4.1.1.4. TCG Storage Opal Family Test Cases
+// v1.02, ETC-05, ETC-14.
+func TestSessionAbort(t *testing.T) {
+	get := subPacketOf(0x0000, unhex(t, hexGetMSIDPIN))
+	notAuthorized := sessionComPacket(4096, 1, unhex(t, "F0 F1 F9 F0 01 00 00 F1"))
+	tests := []struct {
+		name string
+		data []byte
+		resp []byte
+	}{
+		{"signed atom", sessionComPacket(4096, 1, unhex(t, "F8 A8 00 00 00 0B 00 00 84 02 A8 00 00 00 06 00 00 00 16 F0 41 F1"+hexStatusOK)), nil},
+		{"Start Transaction", sessionComPacket(4096, 1, unhex(t, "FB 00"+hexGetMSIDPIN)), nil},
+		{"reserved token", sessionComPacket(4096, 1, unhex(t, hexGetMSIDPIN+"F4")), nil},
+		{"End List before Call", sessionComPacket(4096, 1, unhex(t, "F1"+hexGetMSIDPIN)), nil},
+		{"value outside a method", sessionComPacket(4096, 1, []byte{0x01}), nil},
+		{"unexpected token in the status list", sessionComPacket(4096, 1, unhex(t, "F8 A8 00 00 00 0B 00 00 84 02 A8 00 00 00 06 00 00 00 16 F0 F1 F9 F0 A1 00 00 00 F1")), nil},
+		{"method without End of Data", sessionComPacket(4096, 1, unhex(t, "F8 A8 00 00 00 0B 00 00 84 02 A8 00 00 00 06 00 00 00 16 F0 F1")), nil},
+		{"End of Session within a method", sessionComPacket(4096, 1, unhex(t, "F8 A8 00 00 00 0B 00 00 84 02 A8 00 00 00 06 00 00 00 16 F0 FA F1"+hexStatusOK)), nil},
+		{"two SubPackets", comPacketOf(0x1000, 0x0000, packetOf(4096, 1, get, get)), nil},
+		{"SubPacket of an unknown kind", comPacketOf(0x1000, 0x0000, packetOf(4096, 1, subPacketOf(0x0001, unhex(t, hexGetMSIDPIN)))), nil},
+		{"SubPacket beyond its Packet", comPacketOf(0x1000, 0x0000, packetOf(4096, 1, get[:len(get)-8])), nil},
+		{"second method", sessionComPacket(4096, 1, unhex(t, hexGetMSIDPIN+hexGetMSIDPIN)), notAuthorized},
+		{"value after the method", sessionComPacket(4096, 1, unhex(t, hexGetMSIDPIN+"01")), notAuthorized},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			tp := newTPer(t)
+			startSession(t, tp, 0x1000, "82 10 00")
+			sendComPacket(t, tp, tc.data)
+			want := tc.resp
+			if want == nil {
+				want = controlComPacket(unhex(t, hexCloseSession))
+			}
+			if got := recvComPacket(t, tp, 2048); !bytes.Equal(got, want) {
+				t.Errorf("IF-RECV =\n% x\nwant\n% x", got, want)
+			}
+			if len(tp.sessions) != 0 {
+				t.Errorf("sessions = %+v, want none", tp.sessions)
+			}
+		})
+	}
+}
+
+// TestSessionIgnored sends payloads to an open session that the TPer
+// takes without a response: an empty Packet, a Credit Control SubPacket,
+// which the synchronous protocol ignores, and Empty atoms. Tokens after
+// End of Session are ignored, even those that the TPer does not support.
+//
+// Ref: Core Spec §3.2.2.3.1.5; §3.2.2.3.4; §3.3.10.6 S2:S1 d;
+// §5.2.2.4.1.11.
+func TestSessionIgnored(t *testing.T) {
+	tests := map[string][]byte{
+		"empty Packet":             comPacketOf(0x1000, 0x0000, packetOf(4096, 1)),
+		"Credit Control SubPacket": comPacketOf(0x1000, 0x0000, packetOf(4096, 1, subPacketOf(0x8001, []byte{0, 0, 0x10, 0}))),
+		"Empty atoms":              sessionComPacket(4096, 1, []byte{0xFF, 0xFF}),
+	}
+	for name, data := range tests {
+		t.Run(name, func(t *testing.T) {
+			tp := newTPer(t)
+			startSession(t, tp, 0x1000, "82 10 00")
+			sendComPacket(t, tp, data)
+			if got := recvComPacket(t, tp, 2048); !bytes.Equal(got, emptyComPacket1000) {
+				t.Errorf("IF-RECV = % x, want % x", got, emptyComPacket1000)
+			}
+			if len(tp.sessions) != 1 {
+				t.Errorf("sessions = %+v, want the open session", tp.sessions)
+			}
+		})
+	}
+	for name, tokens := range map[string]string{"reserved token": "FA F4", "signed atom": "FA 41"} {
+		t.Run("End of Session and "+name, func(t *testing.T) {
+			tp := newTPer(t)
+			startSession(t, tp, 0x1000, "82 10 00")
+			sendComPacket(t, tp, sessionComPacket(4096, 1, unhex(t, tokens)))
+			if got, want := recvComPacket(t, tp, 2048), sessionComPacket(4096, 1, []byte{0xFA}); !bytes.Equal(got, want) {
+				t.Errorf("IF-RECV =\n% x\nwant\n% x", got, want)
+			}
+		})
+	}
+}
+
 // TestSessionPacketDiscarded sends End of Session in Packets that name no
 // open session on the ComID. The TPer cannot resolve their session, so it
 // discards them, and the session stays open.
@@ -149,12 +243,11 @@ func TestSessionPacketDiscarded(t *testing.T) {
 		comID uint16
 		data  []byte
 	}{
-		"other HSN":     {0x1000, comPacketOf(0x1000, 0x0000, packetOf(4096, 2, eos))},
-		"other TSN":     {0x1000, comPacketOf(0x1000, 0x0000, packetOf(4097, 1, eos))},
-		"TSN 0":         {0x1000, comPacketOf(0x1000, 0x0000, packetOf(0, 1, eos))},
-		"other ComID":   {0x1001, comPacketOf(0x1001, 0x0000, packetOf(4096, 1, eos))},
-		"two Packets":   {0x1000, comPacketOf(0x1000, 0x0000, packetOf(4097, 1, eos), packetOf(4096, 1, eos))},
-		"no SubPackets": {0x1000, comPacketOf(0x1000, 0x0000, packetOf(4096, 1))},
+		"other HSN":   {0x1000, comPacketOf(0x1000, 0x0000, packetOf(4096, 2, eos))},
+		"other TSN":   {0x1000, comPacketOf(0x1000, 0x0000, packetOf(4097, 1, eos))},
+		"TSN 0":       {0x1000, comPacketOf(0x1000, 0x0000, packetOf(0, 1, eos))},
+		"other ComID": {0x1001, comPacketOf(0x1001, 0x0000, packetOf(4096, 1, eos))},
+		"two Packets": {0x1000, comPacketOf(0x1000, 0x0000, packetOf(4097, 1, eos), packetOf(4096, 1, eos))},
 	}
 	for name, tc := range tests {
 		t.Run(name, func(t *testing.T) {

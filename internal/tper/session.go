@@ -282,40 +282,56 @@ func syncSession(hsn uint64, tsn uint32, status method.Status) ([]byte, error) {
 //   - s: the session.
 //   - data: the data of the SubPacket.
 //
-// Returns the tokens of the reply, nil if the TPer sends none, or an
-// error of go-tcg-storage's encoder, which would be a bug.
+// Returns the tokens of the reply, nil if the TPer sends none; whether the
+// TPer aborts the session; and an error of go-tcg-storage's encoder, which
+// would be a bug.
 //
 // The data holds a method, End of Session, or a method followed by End of
 // Session. The TPer answers every method within a session (Core Spec
 // §3.2.4.2): a method whose header holds an unexpected token fails with
 // NOT_AUTHORIZED and an empty result list (§3.2.2.4.2 item 3), a method
 // whose parameters hold one fails with INVALID_PARAMETER (item 4), and a
-// method that the host aborts fails with the host's status. End of
-// Session ends the session successfully: the TPer answers with an End of
-// Session token of its own, after the response to the method if there is
-// one, and releases the session (§3.3.7.1.5). It ignores the tokens after
-// End of Session, and any other data for now.
+// method that the host aborts fails with the host's status. As the TPer
+// cannot tell where a method with a broken header ends, it ignores the
+// rest of the data then. End of Session ends the session successfully:
+// the TPer answers with an End of Session token of its own, after the
+// response to the method if there is one, and releases the session
+// (§3.3.7.1.5). It ignores the tokens after End of Session
+// (§3.2.2.3.4).
+//
+// The TPer aborts the session over any other data: a token that it does
+// not support or that is invalid (§3.2.2.4.1; Pyrite SSC §3.3.4.1), an
+// unexpected token outside a method or in its status list (§3.2.2.4.2
+// items 2 and 5), a method that ends early, as methods do not span
+// ComPackets (§3.3.10.3 a) and End of Session within a method is a fatal
+// error (§3.3.7.1.5), and tokens after a method other than End of
+// Session, which include a second method beyond the TPer's MaxMethods of
+// 1 (§5.2.2.4.1.7). In the last case, the reply is the method's response,
+// which the TPer sends as it must (§3.2.2.4).
 //
 // The caller holds t.mu.
 //
-// Ref: Core Spec §3.2.2.3.3.3 "End of Session"; §3.2.2.4.2; §3.2.4.2;
-// §3.3.7.1.5 "Ending Sessions".
-func (t *TPer) sessionData(s *session, data []byte) ([]byte, error) {
-	toks, ok := payloadTokens(data)
-	if !ok || len(toks) == 0 {
-		return nil, nil
-	}
-	if isToken(toks[0], stream.EndOfSession) {
+// Ref: Core Spec §3.2.2.3.3.3 "End of Session"; §3.2.2.4; §3.2.4.2;
+// §3.3.7.1.5 "Ending Sessions"; Pyrite SSC v2.01 §3.3.4.1.3.
+func (t *TPer) sessionData(s *session, data []byte) ([]byte, bool, error) {
+	toks, ok := sessionTokens(data)
+	switch {
+	case !ok:
+		return nil, true, nil
+	case len(toks) == 0:
+		return nil, false, nil
+	case isEndOfSession(toks[0]):
 		t.closeSession(s)
-		return stream.Token(stream.EndOfSession), nil
+		return stream.Token(stream.EndOfSession), false, nil
 	}
 	c, err := parseCall(toks)
 	var resp []byte
 	switch {
 	case errors.Is(err, errHeader):
-		return methodResponse(method.StatusNotAuthorized)
+		resp, err = methodResponse(method.StatusNotAuthorized)
+		return resp, false, err
 	case errors.Is(err, errNoCall):
-		return nil, nil
+		return nil, true, nil
 	case c.status != uint64(method.StatusSuccess):
 		resp, err = methodResponse(method.Status(c.status))
 	case err != nil:
@@ -323,14 +339,17 @@ func (t *TPer) sessionData(s *session, data []byte) ([]byte, error) {
 	default:
 		resp, err = t.sessionMethod(s, c)
 	}
-	if err != nil {
-		return nil, err
-	}
-	if c.end < len(toks) && isToken(toks[c.end], stream.EndOfSession) {
+	switch {
+	case err != nil:
+		return nil, false, err
+	case c.end == len(toks):
+		return resp, false, nil
+	case isEndOfSession(toks[c.end]):
 		t.closeSession(s)
-		resp = append(resp, stream.Token(stream.EndOfSession)...)
+		return append(resp, stream.Token(stream.EndOfSession)...), false, nil
+	default:
+		return resp, true, nil
 	}
-	return resp, nil
 }
 
 // sessionMethod runs a method that the host invokes within a session.

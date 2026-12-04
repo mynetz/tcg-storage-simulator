@@ -2,6 +2,7 @@ package tper
 
 import (
 	"errors"
+	"slices"
 
 	"github.com/open-source-firmware/go-tcg-storage/pkg/core/stream"
 )
@@ -83,6 +84,47 @@ func payloadTokens(data []byte) ([]stream.RawToken, bool) {
 	if err != nil {
 		return nil, false
 	}
+	return supportedTokens(toks)
+}
+
+// sessionTokens decodes the data of a Data SubPacket in a regular session
+// into the tokens that the TPer parses.
+//
+// Parameters:
+//   - data: the data.
+//
+// Returns the tokens up to and including the first End of Session token,
+// without the Empty atoms, or false if one of them is a token that the
+// TPer cannot decode or does not support (see payloadTokens).
+//
+// The TPer ignores the tokens after End of Session, whatever they are, so
+// an End of Session within a method cuts the method short.
+//
+// Ref: Core Spec §3.2.2.3.4 "Out of Order Control Tokens"; §3.3.7.1.5.
+func sessionTokens(data []byte) ([]stream.RawToken, bool) {
+	toks, err := stream.DecodeTokens(data)
+	switch i := slices.IndexFunc(toks, isEndOfSession); {
+	case i >= 0:
+		toks = toks[:i+1]
+	case err != nil:
+		return nil, false
+	}
+	return supportedTokens(toks)
+}
+
+// supportedTokens checks decoded tokens against the tokens that the TPer
+// supports.
+//
+// Parameters:
+//   - toks: the tokens.
+//
+// Returns the tokens without the Empty atoms, or false if one of them is
+// unsupported or invalid (see payloadTokens). The tokens may share toks's
+// array.
+//
+// Ref: Core Spec §3.2.2.4.1 "Invalid Tokens"; Pyrite SSC v2.01
+// §3.3.4.1.1, Table 13.
+func supportedTokens(toks []stream.RawToken) ([]stream.RawToken, bool) {
 	out := toks[:0]
 	for _, tok := range toks {
 		switch v := tok.Value.(type) {
@@ -267,6 +309,16 @@ func (p *parser) value(i, to int) (any, int, error) {
 		}
 	}
 	return nil, 0, errParams
+}
+
+// isEndOfSession tells whether a token is End of Session.
+//
+// Parameters:
+//   - tok: the token.
+//
+// Returns true if tok is End of Session.
+func isEndOfSession(tok stream.RawToken) bool {
+	return isToken(tok, stream.EndOfSession)
 }
 
 // isToken tells whether a token is a given sequence or control token.
