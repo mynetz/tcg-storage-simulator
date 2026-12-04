@@ -5,6 +5,7 @@ import (
 	"slices"
 
 	"github.com/open-source-firmware/go-tcg-storage/pkg/core/method"
+	"github.com/open-source-firmware/go-tcg-storage/pkg/core/schema"
 	"github.com/open-source-firmware/go-tcg-storage/pkg/core/stream"
 	"github.com/open-source-firmware/go-tcg-storage/pkg/core/uid"
 )
@@ -239,4 +240,123 @@ func (t *TPer) getACL(s *session, c call) ([]byte, error) {
 	}
 	r.EndList()
 	return methodResult(r)
+}
+
+// set runs Set on an object, which changes the values of its cells.
+//
+// Parameters:
+//   - s: the session.
+//   - c: the call, which the session may invoke.
+//   - g: the columns that the satisfied ACEs grant.
+//
+// Returns the tokens of the response, or an error of go-tcg-storage's
+// encoder, which would be a bug.
+//
+// Set takes the new values in its Values parameter, as named values whose
+// names are column numbers, in any order. It changes all of them or none:
+//   - It fails with INVALID_PARAMETER if a parameter is unknown, out of
+//     order or of the wrong type, if it has a Where, which an object does
+//     not take, if Values is not a list of named values, or if Values
+//     names a column twice or one that the table does not have.
+//   - It fails with NOT_AUTHORIZED unless the satisfied ACEs grant every
+//     column that Values names.
+//   - It fails with INVALID_PARAMETER if a value is not of its column's
+//     type, if Values changes the UID column, or if it selects a data
+//     removal mechanism that the TPer does not support.
+//
+// Set without Values succeeds without effect. Setting the PIN of a C_PIN
+// object resets its Tries to 0.
+//
+// The caller holds t.mu.
+//
+// Ref: Core Spec §3.2.4.1; §5.1.5.11; §5.3.3.7 "Set"; §5.3.4.1.1.2;
+// §5.3.4.2.6; Pyrite SSC v2.01 §4.2.6.1.2. TCG Storage Opal Family Test
+// Cases v1.02, ETC-17, ETC-23.
+func (t *TPer) set(s *session, c call, g grant) ([]byte, error) {
+	obj, tbl := s.sp.object(c.invokingID)
+	if obj == nil {
+		return methodResponse(method.StatusInvalidParameter)
+	}
+	values, ok := objectValues(c.params, len(tbl.columns))
+	if !ok {
+		return methodResponse(method.StatusInvalidParameter)
+	}
+	for col := range values {
+		if !g.permits(col) {
+			return methodResponse(method.StatusNotAuthorized)
+		}
+	}
+	for col, v := range values {
+		if col == 0 || !tbl.columns[col].typ.check(v) || !t.supports(tbl, col, v) {
+			return methodResponse(method.StatusInvalidParameter)
+		}
+	}
+	for col, v := range values {
+		obj.cells[col] = cloneValue(v)
+		if tbl.uid == uid.Admin_C_PINTable && col == schema.CPINPIN {
+			obj.cells[schema.CPINTries] = uint64(0)
+		}
+	}
+	return methodResult(method.NewMethodResponse())
+}
+
+// objectValues reads the parameters of Set on an object.
+//
+// Parameters:
+//   - params: the parameters of the call.
+//   - n: the number of columns of the object's table.
+//
+// Returns the values that Values names, by column number, or false if the
+// parameters are not those of Set on an object: optional parameters in
+// order, without Where, and a Values that is a list of named values with
+// distinct column numbers of the table as names.
+//
+// Ref: Core Spec §3.2.4.1; §5.3.3.7; §5.3.4.2.6.
+func objectValues(params list, n int) (map[uint64]any, bool) {
+	values := map[uint64]any{}
+	next := uint64(0)
+	for _, p := range params {
+		nv, isNamed := p.(named)
+		name, isUint := nv.name.(uint64)
+		if !isNamed || !isUint || name < next || name != method.SetValues {
+			return nil, false
+		}
+		next = name + 1
+		rowValues, isList := nv.value.(list)
+		if !isList {
+			return nil, false
+		}
+		for _, e := range rowValues {
+			cell, isNamed := e.(named)
+			col, isUint := cell.name.(uint64)
+			_, twice := values[col]
+			if !isNamed || !isUint || col >= uint64(n) || twice {
+				return nil, false
+			}
+			values[col] = cell.value
+		}
+	}
+	return values, true
+}
+
+// supports tells whether the TPer supports a value of a cell beyond the
+// type of its column.
+//
+// Parameters:
+//   - tbl: the table of the cell.
+//   - col: the column of the cell.
+//   - v: the value, of the column's type.
+//
+// The ActiveDataRemovalMechanism column takes only the mechanisms that the
+// profile supports, which Level 0 Discovery reports. Any other value of a
+// column's type is supported.
+//
+// The caller holds t.mu.
+//
+// Ref: Pyrite SSC v2.01 §3.1.1.5.2; §4.2.6.1.2; §4.3.1.4 "Type".
+func (t *TPer) supports(tbl *table, col uint64, v any) bool {
+	if tbl.uid == uid.Admin_DataRemovalMechanismTable && col == schema.DataRemovalMechanismActiveDataRemovalMechanism {
+		return t.profile.DataRemovalMechanisms&(1<<v.(uint64)) != 0
+	}
+	return true
 }

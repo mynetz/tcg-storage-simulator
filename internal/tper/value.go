@@ -207,3 +207,24 @@ func appendValue(r *method.MethodResponse, v any) {
 		r.Token(stream.EndName)
 	}
 }
+
+// cloneValue returns a deep copy of a value, so that a cell does not share
+// the arrays of the parameters that it was set from.
+//
+// Parameters:
+//   - v: the value: a uint64, a []byte, a list or a named value.
+func cloneValue(v any) any {
+	switch v := v.(type) {
+	case []byte:
+		return slices.Clone(v)
+	case list:
+		c := make(list, len(v))
+		for i, e := range v {
+			c[i] = cloneValue(e)
+		}
+		return c
+	case named:
+		return named{name: cloneValue(v.name), value: cloneValue(v.value)}
+	}
+	return v
+}

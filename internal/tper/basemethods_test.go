@@ -3,6 +3,7 @@ package tper
 import (
 	"bytes"
 	"fmt"
+	"reflect"
 	"testing"
 
 	"github.com/open-source-firmware/go-tcg-storage/pkg/core/schema"
@@ -338,4 +339,165 @@ func TestSPWithoutTables(t *testing.T) {
 	} {
 		invoke(t, tp, call, hexNotAuthorized)
 	}
+}
+
+// setCall returns the hex of a Set call on an object.
+//
+// Parameters:
+//   - obj: the object.
+//   - values: the hex of the named values of the Values parameter.
+func setCall[T ~[8]byte](obj T, values string) string {
+	return methodCall(obj, uid.OpalSet, "F2 01 F0 "+values+" F1 F3")
+}
+
+// startSessionAsSID opens a session to the Admin SP that authenticates
+// SID with the MSID of the default profile, and fails the test unless the
+// TPer assigns it the TSN.
+//
+// Parameters:
+//   - tsn: the hex of the TSN that the TPer must assign.
+func startSessionAsSID(t *testing.T, tp *TPer, tsn string) {
+	t.Helper()
+	got := exchange(t, tp, 0x1000, startSessionCall("01"+hexAdminSP+"01 F2 00"+hexMSIDAtom+" F3 F2 03"+hexSID+"F3"))
+	if want := controlComPacket(unhex(t, syncSessionResponse("01", tsn, 0x00))); !bytes.Equal(got, want) {
+		t.Fatalf("StartSession as SID =\n% x\nwant\n% x", got, want)
+	}
+}
+
+// TestSet changes cells of the Admin SP's objects in a session as SID.
+// SID may set its PIN, ProgrammaticResetEnable and the active data
+// removal mechanism, to values of their types that the TPer supports.
+// Set fails with NOT_AUTHORIZED if the ACEs do not grant a column, and
+// then changes no column, and with INVALID_PARAMETER for malformed
+// parameters and values that the column does not take.
+//
+// Ref: Core Spec §5.1.5.11; §5.3.3.7; §5.3.4.2.6; Pyrite SSC v2.01
+// §4.2.1.6, Table 21; §4.2.6.1.2. TCG Storage Opal Family Test Cases
+// v1.02, UCT-03, ETC-17, ETC-23, SPF-20.
+func TestSet(t *testing.T) {
+	newPIN := " A3 61 62 63"
+	tests := []struct {
+		name string
+		call string
+		resp string
+		// cell is the object and column whose value the test checks
+		// afterwards, and want its value.
+		obj  [8]byte
+		col  int
+		want any
+	}{
+		{"PIN of SID", setCall(uid.Admin_C_PIN_SIDRow, "F2 03"+newPIN+" F3"), result(""), uid.Admin_C_PIN_SIDRow, schema.CPINPIN, []byte("abc")},
+		{"PIN of 32 bytes", setCall(uid.Admin_C_PIN_SIDRow, "F2 03 D0 20"+hexOf(make([]byte, 32))+"F3"), result(""), uid.Admin_C_PIN_SIDRow, schema.CPINPIN, make([]byte, 32)},
+		{"empty PIN", setCall(uid.Admin_C_PIN_SIDRow, "F2 03 A0 F3"), result(""), uid.Admin_C_PIN_SIDRow, schema.CPINPIN, []byte{}},
+		{"PIN of 33 bytes", setCall(uid.Admin_C_PIN_SIDRow, "F2 03 D0 21"+hexOf(make([]byte, 33))+"F3"), hexInvalidParameter, uid.Admin_C_PIN_SIDRow, schema.CPINPIN, []byte("TCG-STORAGE-SIMULATOR-MSID")},
+		{"PIN as a uinteger", setCall(uid.Admin_C_PIN_SIDRow, "F2 03 01 F3"), hexInvalidParameter, uid.Admin_C_PIN_SIDRow, schema.CPINPIN, []byte("TCG-STORAGE-SIMULATOR-MSID")},
+		{"TryLimit of SID", setCall(uid.Admin_C_PIN_SIDRow, "F2 05 05 F3"), hexNotAuthorized, uid.Admin_C_PIN_SIDRow, schema.CPINTryLimit, uint64(0)},
+		{"PIN and TryLimit of SID", setCall(uid.Admin_C_PIN_SIDRow, "F2 03"+newPIN+" F3 F2 05 05 F3"), hexNotAuthorized, uid.Admin_C_PIN_SIDRow, schema.CPINPIN, []byte("TCG-STORAGE-SIMULATOR-MSID")},
+		{"PIN of MSID", setCall(uid.Admin_C_PIN_MSIDRow, "F2 03"+newPIN+" F3"), hexNotAuthorized, uid.Admin_C_PIN_MSIDRow, schema.CPINPIN, []byte("TCG-STORAGE-SIMULATOR-MSID")},
+		{"ProgrammaticResetEnable", setCall(uid.Admin_TPerInfoObj, "F2 08 01 F3"), result(""), uid.Admin_TPerInfoObj, schema.TPerInfoProgrammaticResetEnable, uint64(1)},
+		{"ProgrammaticResetEnable 0xAAAA", setCall(uid.Admin_TPerInfoObj, "F2 08 82 AA AA F3"), hexInvalidParameter, uid.Admin_TPerInfoObj, schema.TPerInfoProgrammaticResetEnable, uint64(0)},
+		{"ProgrammaticResetEnable as bytes", setCall(uid.Admin_TPerInfoObj, "F2 08 A1 01 F3"), hexInvalidParameter, uid.Admin_TPerInfoObj, schema.TPerInfoProgrammaticResetEnable, uint64(0)},
+		{"GUDID", setCall(uid.Admin_TPerInfoObj, "F2 02"+hexGUDID+"F3"), hexNotAuthorized, uid.Admin_TPerInfoObj, schema.TPerInfoProgrammaticResetEnable, uint64(0)},
+		{
+			"Overwrite Data Erase", setCall(uid.Admin_DataRemovalMechanismObj, "F2 01 00 F3"), result(""),
+			uid.Admin_DataRemovalMechanismObj, schema.DataRemovalMechanismActiveDataRemovalMechanism, uint64(0),
+		},
+		{
+			"Block Erase, which the profile lacks", setCall(uid.Admin_DataRemovalMechanismObj, "F2 01 01 F3"), hexInvalidParameter,
+			uid.Admin_DataRemovalMechanismObj, schema.DataRemovalMechanismActiveDataRemovalMechanism, uint64(0),
+		},
+		{
+			"mechanism 8", setCall(uid.Admin_DataRemovalMechanismObj, "F2 01 08 F3"), hexInvalidParameter,
+			uid.Admin_DataRemovalMechanismObj, schema.DataRemovalMechanismActiveDataRemovalMechanism, uint64(0),
+		},
+		{"no Values", methodCall(uid.Admin_C_PIN_SIDRow, uid.OpalSet, ""), result(""), uid.Admin_C_PIN_SIDRow, schema.CPINPIN, []byte("TCG-STORAGE-SIMULATOR-MSID")},
+		{"no values in Values", setCall(uid.Admin_C_PIN_SIDRow, ""), result(""), uid.Admin_C_PIN_SIDRow, schema.CPINPIN, []byte("TCG-STORAGE-SIMULATOR-MSID")},
+		{"Where", methodCall(uid.Admin_C_PIN_SIDRow, uid.OpalSet, "F2 00"+hexUID(uid.Admin_C_PIN_SIDRow)+" F3 F2 01 F0 F2 03"+newPIN+" F3 F1 F3"), hexInvalidParameter, uid.Admin_C_PIN_SIDRow, schema.CPINPIN, []byte("TCG-STORAGE-SIMULATOR-MSID")},
+		{"Values as bytes", methodCall(uid.Admin_C_PIN_SIDRow, uid.OpalSet, "F2 01"+newPIN+" F3"), hexInvalidParameter, uid.Admin_C_PIN_SIDRow, schema.CPINPIN, []byte("TCG-STORAGE-SIMULATOR-MSID")},
+		{"Values twice", methodCall(uid.Admin_C_PIN_SIDRow, uid.OpalSet, "F2 01 F0 F1 F3 F2 01 F0 F1 F3"), hexInvalidParameter, uid.Admin_C_PIN_SIDRow, schema.CPINPIN, []byte("TCG-STORAGE-SIMULATOR-MSID")},
+		{"unknown parameter", methodCall(uid.Admin_C_PIN_SIDRow, uid.OpalSet, "F2 02 01 F3"), hexInvalidParameter, uid.Admin_C_PIN_SIDRow, schema.CPINPIN, []byte("TCG-STORAGE-SIMULATOR-MSID")},
+		{"required parameter", methodCall(uid.Admin_C_PIN_SIDRow, uid.OpalSet, "F0 F2 03"+newPIN+" F3 F1"), hexInvalidParameter, uid.Admin_C_PIN_SIDRow, schema.CPINPIN, []byte("TCG-STORAGE-SIMULATOR-MSID")},
+		{"column twice", setCall(uid.Admin_C_PIN_SIDRow, "F2 03"+newPIN+" F3 F2 03"+newPIN+" F3"), hexInvalidParameter, uid.Admin_C_PIN_SIDRow, schema.CPINPIN, []byte("TCG-STORAGE-SIMULATOR-MSID")},
+		{"column beyond the table", setCall(uid.Admin_C_PIN_SIDRow, "F2 08 00 F3"), hexInvalidParameter, uid.Admin_C_PIN_SIDRow, schema.CPINPIN, []byte("TCG-STORAGE-SIMULATOR-MSID")},
+		{"column named by bytes", setCall(uid.Admin_C_PIN_SIDRow, "F2 A3 50 49 4E"+newPIN+" F3"), hexInvalidParameter, uid.Admin_C_PIN_SIDRow, schema.CPINPIN, []byte("TCG-STORAGE-SIMULATOR-MSID")},
+		{"value in Values", setCall(uid.Admin_C_PIN_SIDRow, newPIN), hexInvalidParameter, uid.Admin_C_PIN_SIDRow, schema.CPINPIN, []byte("TCG-STORAGE-SIMULATOR-MSID")},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			tp := newTPer(t)
+			startSessionAsSID(t, tp, "82 10 00")
+			invoke(t, tp, tc.call, tc.resp)
+			obj, _ := tp.adminSP().object(tc.obj)
+			if got := obj.cells[tc.col]; !reflect.DeepEqual(got, tc.want) {
+				t.Errorf("column %d of % x = %v, want %v", tc.col, tc.obj, got, tc.want)
+			}
+		})
+	}
+}
+
+// TestSetAsAnybody changes cells that only SID may change, in a session as
+// Anybody: Set fails with NOT_AUTHORIZED whatever its parameters.
+//
+// Ref: Core Spec §5.1.5.2; §5.3.4.2.6. TCG Storage Opal Family Test Cases
+// v1.02, ETC-12.
+func TestSetAsAnybody(t *testing.T) {
+	for _, call := range []string{
+		setCall(uid.Admin_C_PIN_SIDRow, "F2 03 A3 61 62 63 F3"),
+		setCall(uid.Admin_TPerInfoObj, "F2 08 01 F3"),
+		setCall(uid.Admin_DataRemovalMechanismObj, "F2 01 00 F3"),
+		methodCall(uid.Admin_C_PIN_SIDRow, uid.OpalSet, ""),
+		methodCall(uid.Admin_C_PIN_SIDRow, uid.OpalSet, "F2 00 01 F3"),
+	} {
+		tp := newTPer(t)
+		startSession(t, tp, 0x1000, "82 10 00")
+		invoke(t, tp, call, hexNotAuthorized)
+	}
+}
+
+// TestSetPIN takes ownership: SID changes its PIN, after which SID
+// authenticates with the new PIN only, and the Tries of the credential
+// return to 0.
+//
+// Ref: Core Spec §5.3.4.1.1.2; Pyrite SSC v2.01 §4.2.1.8. TCG Storage
+// Opal Family Test Cases v1.02, UCT-03.
+func TestSetPIN(t *testing.T) {
+	p := Pyrite()
+	p.SIDTryLimit = 5
+	tp, err := New(p)
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	startSessionAsSID(t, tp, "82 10 00")
+	invoke(t, tp, authenticateCall(hexUID(uid.AuthoritySID)+" F2 00 A1 61 F3"), result("00"))
+	if got := tries(tp); got != 1 {
+		t.Fatalf("Tries after a wrong password = %d, want 1", got)
+	}
+	invoke(t, tp, setCall(uid.Admin_C_PIN_SIDRow, "F2 03 A3 61 62 63 F3"), result(""))
+	if got := tries(tp); got != 0 {
+		t.Errorf("Tries after Set of the PIN = %d, want 0", got)
+	}
+	sendComPacket(t, tp, sessionComPacket(4096, 1, []byte{0xFA}))
+	recvComPacket(t, tp, 2048)
+
+	got := exchange(t, tp, 0x1000, startSessionCall("01"+hexAdminSP+"01 F2 00"+hexMSIDAtom+" F3 F2 03"+hexSID+"F3"))
+	if want := controlComPacket(unhex(t, syncSessionResponse("01", "00", 0x01))); !bytes.Equal(got, want) {
+		t.Errorf("StartSession as SID with the MSID =\n% x\nwant\n% x", got, want)
+	}
+	got = exchange(t, tp, 0x1000, startSessionCall("01"+hexAdminSP+"01 F2 00 A3 61 62 63 F3 F2 03"+hexSID+"F3"))
+	if want := controlComPacket(unhex(t, syncSessionResponse("01", "82 10 01", 0x00))); !bytes.Equal(got, want) {
+		t.Errorf("StartSession as SID with the new PIN =\n% x\nwant\n% x", got, want)
+	}
+}
+
+// TestSetUID changes the UID of an object, with an ACE that grants all
+// columns, which Pyrite's AccessControl tables do not do for Set on
+// objects: Set fails with INVALID_PARAMETER, as the UID is no cell that
+// the host can change.
+//
+// Ref: Core Spec §5.3.2.12.1; §5.3.3.7.4 item b.
+func TestSetUID(t *testing.T) {
+	tp := newTPer(t)
+	tp.adminSP().table(uid.Base_ACETable).row(uid.ACE_C_PIN_SID_Set_PIN).cells[schema.ACEColumns] = columnSet()
+	startSessionAsSID(t, tp, "82 10 00")
+	invoke(t, tp, setCall(uid.Admin_C_PIN_SIDRow, "F2 00"+hexUID(uid.Admin_C_PIN_MSIDRow)+" F3"), hexInvalidParameter)
 }

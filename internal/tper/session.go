@@ -404,6 +404,8 @@ func (t *TPer) sessionMethod(s *session, c call) ([]byte, error) {
 	switch methodID {
 	case uid.OpalGet:
 		return t.get(s, c, g)
+	case uid.OpalSet:
+		return t.set(s, c, g)
 	case uid.OpalNext:
 		return t.next(s, c)
 	case uid.OpalAuthenticate:
