@@ -261,3 +261,77 @@ func TestGoTCGStorageSecurityProtocols(t *testing.T) {
 		t.Errorf("drive.SecurityProtocols = %v, want %v", got, want)
 	}
 }
+
+// TestGoTCGStorageAdminSP reads the Admin SP and takes ownership of the
+// drive with go-tcg-storage's table API, as gosedctl does: a session as
+// Anybody reads the MSID, random bytes, TPerInfo and the life cycle of
+// the Locking SP, authenticates SID with the MSID but not with another
+// password, reads C_PIN_SID without its PIN, and sets SID's PIN. Then a
+// session as SID opens with the new PIN but not with the MSID, and gives
+// the PIN back, as `gosedctl reset-sid` does.
+//
+// Ref: Core Spec §5.2.3.1; §5.3.3; §5.6.4.1; Pyrite SSC v2.01 §4.2. TCG
+// Storage Opal Family Test Cases v1.02, UCT-03, SPF-13. TCG Storage
+// Application Note: Encrypting Drives Compliant with Opal SSC v1.00
+// r1.00, §3.2.3.
+func TestGoTCGStorageAdminSP(t *testing.T) {
+	cs := controlSession(t)
+	s, err := cs.NewSession(uid.AdminSP)
+	if err != nil {
+		t.Fatalf("NewSession(Admin SP): %v", err)
+	}
+	msid, err := table.Admin_C_PIN_MSID_GetPIN(s)
+	if err != nil || string(msid) != "TCG-STORAGE-SIMULATOR-MSID" {
+		t.Fatalf("Admin_C_PIN_MSID_GetPIN = %q, %v; want the MSID of the default profile", msid, err)
+	}
+	if b, err := table.ThisSP_Random(s, 8); err != nil || len(b) != 8 {
+		t.Errorf("ThisSP_Random(8) = % x, %v; want 8 bytes", b, err)
+	}
+	info, err := table.Admin_TPerInfo(s)
+	if err != nil {
+		t.Fatalf("Admin_TPerInfo: %v", err)
+	}
+	row := info[uid.Admin_TPerInfoObj]
+	wantGUDID := [12]byte{0x02, 0x23, 0x00, 0x08, 0x55, 0x25, 0x40, 0x00, 0x00, 0x00, 0x00, 0x01}
+	if row.GUDID == nil || *row.GUDID != wantGUDID || row.ProtocolVersion == nil || *row.ProtocolVersion != 1 ||
+		!reflect.DeepEqual(row.SSC, []string{"Pyrite"}) || row.ProgrammaticResetEnable == nil || *row.ProgrammaticResetEnable {
+		t.Errorf("Admin_TPerInfo = %+v, want GUDID % x, ProtocolVersion 1, SSC Pyrite and ProgrammaticResetEnable false", row, wantGUDID)
+	}
+	if lcs, err := table.Admin_SP_GetLifeCycleState(s, uid.LockingSP); err != nil || lcs != table.ManufacturedInactive {
+		t.Errorf("Admin_SP_GetLifeCycleState(Locking SP) = %v, %v; want %v", lcs, err, table.ManufacturedInactive)
+	}
+	if err := table.ThisSP_Authenticate(s, uid.AuthoritySID, []byte("wrong")); !errors.Is(err, table.ErrAuthenticationFailed) {
+		t.Errorf("ThisSP_Authenticate(SID, wrong) = %v, want %v", err, table.ErrAuthenticationFailed)
+	}
+	if err := table.ThisSP_Authenticate(s, uid.AuthoritySID, msid); err != nil {
+		t.Fatalf("ThisSP_Authenticate(SID, MSID): %v", err)
+	}
+	pin, err := table.CPINInfo(s)
+	if err != nil {
+		t.Fatalf("CPINInfo: %v", err)
+	}
+	if pin.UID != uid.Admin_C_PIN_SIDRow || pin.PIN != nil || pin.TryLimit == nil || *pin.TryLimit != 0 || pin.Tries == nil || *pin.Tries != 0 {
+		t.Errorf("CPINInfo = %+v, want C_PIN_SID without its PIN, with TryLimit and Tries 0", pin)
+	}
+	owner := []byte("0123456789abcdef0123456789abcdef")
+	if err := table.Admin_C_Pin_SID_SetPIN(s, owner); err != nil {
+		t.Fatalf("Admin_C_Pin_SID_SetPIN: %v", err)
+	}
+	if err := s.Close(); err != nil {
+		t.Fatalf("Close: %v", err)
+	}
+
+	if _, err := cs.NewSession(uid.AdminSP, core.WithAuthority(uid.AuthoritySID), core.WithPassword(msid)); !errors.Is(err, method.ErrMethodStatusNotAuthorized) {
+		t.Errorf("NewSession as SID with the MSID error = %v, want %v", err, method.ErrMethodStatusNotAuthorized)
+	}
+	s, err = cs.NewSession(uid.AdminSP, core.WithAuthority(uid.AuthoritySID), core.WithPassword(owner))
+	if err != nil {
+		t.Fatalf("NewSession as SID with the new PIN: %v", err)
+	}
+	if err := table.Admin_C_Pin_SID_SetPIN(s, msid); err != nil {
+		t.Errorf("Admin_C_Pin_SID_SetPIN(MSID): %v", err)
+	}
+	if err := s.Close(); err != nil {
+		t.Errorf("Close: %v", err)
+	}
+}
