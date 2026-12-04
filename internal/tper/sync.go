@@ -11,6 +11,16 @@ import (
 // MaxComPacketSize of the host.
 const minComPacketSize = 2048 // Ref: Pyrite SSC v2.01 §4.1.1.1, Table 15
 
+// reply is what the TPer sends in answer to an IF-SEND: tokens of the
+// data stream, in a Packet of the session that the TPer and host session
+// numbers name.
+//
+// Ref: Core Spec §3.2.3.3, Table 18; §3.3.10.
+type reply struct {
+	tsn, hsn uint32
+	tokens   []byte
+}
+
 // comPacketSend processes an IF-SEND on security protocol 0x01 to a
 // statically allocated ComID.
 //
@@ -41,11 +51,11 @@ func (t *TPer) comPacketSend(comID uint16, st *comIDState, data []byte) error {
 		return fmt.Errorf("%w: IF-SEND of %d bytes to ComID 0x%04x exceeds MaxComPacketSize %d",
 			ErrInvalidTransferLength, len(data), comID, t.profile.MaxComPacketSize)
 	}
-	resp, err := t.controlSession(comID, st, data)
-	if err != nil || resp == nil {
+	r, err := t.controlSession(comID, st, data)
+	if err != nil || r == nil {
 		return err
 	}
-	st.pending, err = responseComPacket(comID, resp)
+	st.pending, err = responseComPacket(comID, *r)
 	return err
 }
 
@@ -57,8 +67,8 @@ func (t *TPer) comPacketSend(comID uint16, st *comIDState, data []byte) error {
 //   - st: the state of the ComID.
 //   - data: the payload of the IF-SEND.
 //
-// Returns the tokens of the response, nil if the TPer sends none, or an
-// error of go-tcg-storage's encoder, which would be a bug.
+// Returns the reply, nil if the TPer sends none, or an error of
+// go-tcg-storage's encoder, which would be a bug.
 //
 // The TPer discards a payload that is not a ComPacket of the ComID, whose
 // Packets or SubPackets do not decode, or whose session it cannot
@@ -76,7 +86,7 @@ func (t *TPer) comPacketSend(comID uint16, st *comIDState, data []byte) error {
 // no larger than its MaxComPacketSize cannot hold one.
 //
 // Ref: Core Spec §3.2.3; §3.3.10.6; §5.2.2.4.1.
-func (t *TPer) controlSession(comID uint16, st *comIDState, data []byte) ([]byte, error) {
+func (t *TPer) controlSession(comID uint16, st *comIDState, data []byte) (*reply, error) {
 	var c packet.ComPacket
 	if err := c.UnmarshalBinary(data); err != nil || c.ComID != comID || c.ComIDExtension != 0x0000 {
 		return nil, nil
@@ -93,22 +103,26 @@ func (t *TPer) controlSession(comID uint16, st *comIDState, data []byte) ([]byte
 	if err != nil || len(subs) != 1 || subs[0].Kind != packet.KindData {
 		return nil, nil
 	}
-	return t.sessionManager(st, subs[0].Data)
+	tokens, err := t.sessionManager(st, subs[0].Data)
+	if err != nil || tokens == nil {
+		return nil, err
+	}
+	return &reply{tokens: tokens}, nil
 }
 
-// responseComPacket frames the response of the control session.
+// responseComPacket frames a reply.
 //
 // Parameters:
 //   - comID: the ComID.
-//   - tokens: the tokens of the response.
+//   - r: the reply.
 //
-// Returns a ComPacket of the ComID that holds one Packet of the control
+// Returns a ComPacket of the ComID that holds one Packet of the reply's
 // session with one Data SubPacket, or an error of go-tcg-storage's
 // encoders, which would be a bug.
 //
-// TSN and HSN are 0 for the control session. SeqNumber, AckType and
-// Acknowledgement are 0, because the TPer supports neither sequence
-// numbers nor ACK/NAK (Core Spec §5.2.2.4.1.9, §5.2.2.4.1.10).
+// SeqNumber, AckType and Acknowledgement are 0, because the TPer supports
+// neither sequence numbers nor ACK/NAK (Core Spec §5.2.2.4.1.9,
+// §5.2.2.4.1.10).
 //
 // The response respects the host's properties and the profile's limit
 // for responses: the only response, to Properties, takes less than 512
@@ -118,12 +132,12 @@ func (t *TPer) controlSession(comID uint16, st *comIDState, data []byte) ([]byte
 // instead when they do not fit (Pyrite SSC §3.3.1).
 //
 // Ref: Core Spec §3.2.3, Tables 17, 18 and 20; §5.2.2.4.1.
-func responseComPacket(comID uint16, tokens []byte) ([]byte, error) {
-	sub, err := packet.SubPacket{Kind: packet.KindData, Data: tokens}.MarshalBinary()
+func responseComPacket(comID uint16, r reply) ([]byte, error) {
+	sub, err := packet.SubPacket{Kind: packet.KindData, Data: r.tokens}.MarshalBinary()
 	if err != nil {
 		return nil, fmt.Errorf("tper: encode a response: %w", err)
 	}
-	pkt, err := packet.Packet{Payload: sub}.MarshalBinary()
+	pkt, err := packet.Packet{TSN: r.tsn, HSN: r.hsn, Payload: sub}.MarshalBinary()
 	if err != nil {
 		return nil, fmt.Errorf("tper: encode a response: %w", err)
 	}
