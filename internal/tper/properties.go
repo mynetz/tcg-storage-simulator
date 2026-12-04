@@ -73,7 +73,7 @@ func (t *TPer) tperProperties() []property {
 		{"MaxPackets", 1},
 		{"MaxSubpackets", 1},
 		{"MaxMethods", 1},
-		{"MaxSessions", 1},
+		{"MaxSessions", maxSessions},
 		{"MaxAuthentications", 2},
 		{"DefSessionTimeout", noLimit},
 	}

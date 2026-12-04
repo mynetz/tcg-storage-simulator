@@ -2,15 +2,41 @@ package tper
 
 import (
 	"errors"
+	"math"
 
 	"github.com/open-source-firmware/go-tcg-storage/pkg/core/method"
 	"github.com/open-source-firmware/go-tcg-storage/pkg/core/uid"
 )
 
+// firstTSN is the first TPer session number that the TPer assigns to a
+// regular session. Smaller numbers are reserved for special sessions,
+// such as the control session with TSN 0.
+const firstTSN uint32 = 4096 // Ref: Core Spec §3.3.7.1.1
+
+// maxSessions is the number of sessions that the TPer supports at a time,
+// across all ComIDs: the minimum that Pyrite allows, which Properties
+// reports as MaxSessions.
+const maxSessions = 1 // Ref: Core Spec §5.2.2.2, Table 167; Pyrite SSC v2.01 §4.1.1.1, Table 15
+
+// session is an open regular session.
+//
+// Ref: Core Spec §3.3.7.1 "Sessions".
+type session struct {
+	// comID is the ComID that the session was started on. The Packets of
+	// the session travel on that ComID only.
+	comID uint16
+	// tsn and hsn are the TPer and host session numbers, which the
+	// Packets of the session carry.
+	tsn, hsn uint32
+	// sp is the SP that the session is open to.
+	sp *securityProvider
+}
+
 // sessionManager runs the Session Manager method in the data of a Data
 // SubPacket on the control session of a ComID.
 //
 // Parameters:
+//   - comID: the ComID.
 //   - st: the state of the ComID.
 //   - data: the data of the SubPacket.
 //
@@ -22,14 +48,15 @@ import (
 // parseCall finds no method call. It also ignores the methods it does not
 // recognize, because outside regular sessions they get no response (Core
 // Spec §3.2.4.2): the calls that do not invoke the Session Manager, and
-// every Session Manager method but Properties until sessions exist. A
+// the Session Manager methods other than Properties and StartSession,
+// which only the TPer sends or which Pyrite does not require. A
 // Properties call that the host aborts gets the host's status back
 // (§3.2.4.2), and one with an unexpected token in its parameters fails
 // with INVALID_PARAMETER (§3.2.2.4.2).
 //
 // Ref: Core Spec §3.2.4.2 "Method Encoding"; §5.2.1; Pyrite SSC v2.01
 // §3.3.4.1.3; §4.1.1.
-func (t *TPer) sessionManager(st *comIDState, data []byte) ([]byte, error) {
+func (t *TPer) sessionManager(comID uint16, st *comIDState, data []byte) ([]byte, error) {
 	toks, ok := payloadTokens(data)
 	if !ok {
 		return nil, nil
@@ -47,7 +74,249 @@ func (t *TPer) sessionManager(st *comIDState, data []byte) ([]byte, error) {
 			return propertiesFailure(method.StatusInvalidParameter)
 		}
 		return t.properties(st, c.params)
+	case uid.MethodIDSMStartSession:
+		if err != nil {
+			// The parameters, the HostSessionID among them, do not
+			// parse, so the TPer cannot answer the call (§3.2.4.2).
+			return nil, nil
+		}
+		return t.startSession(comID, c)
 	default:
 		return nil, nil
 	}
+}
+
+// startSessionArgs are the parameters of a StartSession call.
+//
+// Ref: Core Spec §5.2.3.1 "StartSession".
+type startSessionArgs struct {
+	// spid names the SP to open the session to.
+	spid uid.SPID
+	// write is true for a read-write session and false for a read-only
+	// one.
+	write bool
+	// authority is the HostSigningAuthority, or nil if the call names
+	// none.
+	authority *uid.AuthorityObjectUID
+	// challenge is the HostChallenge, or nil if the call has none.
+	challenge []byte
+}
+
+// startSession runs StartSession, which opens a regular session.
+//
+// Parameters:
+//   - comID: the ComID that the session is started on.
+//   - c: the call.
+//
+// Returns the tokens of the SyncSession that answers the call, nil if the
+// TPer ignores the call, or an error of go-tcg-storage's encoder, which
+// would be a bug.
+//
+// The TPer ignores a call without a HostSessionID of type uinteger, as it
+// may (Core Spec §3.2.4.2), because it cannot name the host's session in
+// an answer. It answers any other call with SyncSession: with the
+// HostSessionID and the TSN of the new session, or with a TSN of 0 and
+// the status of the failure (§5.3.4.1.5). A call that the host aborts
+// fails with the host's status (§3.2.4.2).
+//
+// Ref: Core Spec §5.2.3.1, §5.2.3.2; §5.3.4.1.5; Pyrite SSC v2.01
+// §4.1.1.2, §4.1.1.3.
+func (t *TPer) startSession(comID uint16, c call) ([]byte, error) {
+	if len(c.params) == 0 {
+		return nil, nil
+	}
+	hsn, ok := c.params[0].(uint64)
+	if !ok {
+		return nil, nil
+	}
+	if c.status != uint64(method.StatusSuccess) {
+		return syncSession(hsn, 0, method.Status(c.status))
+	}
+	args, status := parseStartSession(c.params)
+	if status == method.StatusSuccess {
+		status = t.admitSession(args)
+	}
+	if status != method.StatusSuccess {
+		return syncSession(hsn, 0, status)
+	}
+	s := &session{comID: comID, tsn: t.newTSN(comID), hsn: uint32(hsn), sp: t.findSP(args.spid)}
+	t.sessions = append(t.sessions, s)
+	return syncSession(hsn, s.tsn, method.StatusSuccess)
+}
+
+// parseStartSession reads the parameters of a StartSession call.
+//
+// Parameters:
+//   - params: the parameters, whose first is a HostSessionID of type
+//     uinteger.
+//
+// Returns the parameters and SUCCESS, or INVALID_PARAMETER if a parameter
+// is missing, is of the wrong type or appears twice, or is one that the
+// TPer does not support.
+//
+// The TPer supports the parameters that Pyrite requires: the required
+// HostSessionID, SPID and Write, and the optional HostChallenge and
+// HostSigningAuthority. The other optional parameters fail. A TPer
+// without session and transmission timeouts cannot honour a
+// SessionTimeout or TransTimeout, the call fails if it cannot (Core Spec
+// §5.2.3.1), and the parameters for secure messaging, signing certificates
+// and credit belong to capabilities that the TPer lacks. A HostSessionID
+// must fit the 4 bytes of the HSN in the Packet header.
+//
+// Ref: Core Spec §3.2.4.1; §5.2.3.1; §3.2.3.3, Table 18; Pyrite SSC v2.01
+// §4.1.1.2.
+func parseStartSession(params list) (startSessionArgs, method.Status) {
+	var args startSessionArgs
+	if len(params) < 3 {
+		return args, method.StatusInvalidParameter
+	}
+	hsn, hsnIsUint := params[0].(uint64)
+	spid, isBytes := params[1].([]byte)
+	write, isUint := params[2].(uint64)
+	if !hsnIsUint || hsn > math.MaxUint32 || !isBytes || len(spid) != len(args.spid) || !isUint || write > 1 {
+		return args, method.StatusInvalidParameter
+	}
+	args.spid = uid.SPID(spid)
+	args.write = write == 1
+
+	for _, p := range params[3:] {
+		n, ok := p.(named)
+		name, isUint := n.name.(uint64)
+		if !ok || !isUint {
+			return args, method.StatusInvalidParameter
+		}
+		switch name {
+		case method.StartSessionHostChallenge:
+			challenge, isBytes := n.value.([]byte)
+			if !isBytes || args.challenge != nil {
+				return args, method.StatusInvalidParameter
+			}
+			args.challenge = challenge
+		case method.StartSessionHostSigningAuthority:
+			authority, isBytes := n.value.([]byte)
+			if !isBytes || len(authority) != len(uid.AuthorityObjectUID{}) || args.authority != nil {
+				return args, method.StatusInvalidParameter
+			}
+			a := uid.AuthorityObjectUID(authority)
+			args.authority = &a
+		default:
+			return args, method.StatusInvalidParameter
+		}
+	}
+	return args, method.StatusSuccess
+}
+
+// admitSession decides whether a session can be opened.
+//
+// Parameters:
+//   - args: the parameters of the StartSession call.
+//
+// Returns SUCCESS if the session can be opened, or the status with which
+// StartSession fails.
+//
+// The TPer checks, in this order:
+//   - A read-only session fails with INVALID_PARAMETER: the TPer does not
+//     support them, as Pyrite permits (Write = False is (N)), and omits
+//     MaxReadSessions from its properties.
+//   - A SPID that names no SP, or an SP in the Manufactured-Inactive
+//     state, fails with INVALID_PARAMETER. Sessions cannot be opened to
+//     such an SP; Pyrite names no status, and the TCG test cases expect
+//     INVALID_PARAMETER (Opal Family Test Cases v1.02, ETC-20).
+//   - A session while maxSessions are open fails with
+//     NO_SESSIONS_AVAILABLE.
+//   - A session that names a HostSigningAuthority other than Anybody
+//     fails with NOT_AUTHORIZED, because the TPer has no credentials to
+//     authenticate others yet. Anybody needs none, and the TPer ignores a
+//     HostChallenge for it (Core Spec §5.3.4.1.2.1).
+//
+// The caller holds t.mu.
+//
+// Ref: Core Spec §3.3.7.1; §5.1.5.2, §5.1.5.7, §5.1.5.11; §5.2.3.1;
+// §5.3.4.1.5; Pyrite SSC v2.01 §4.1.1.2; §5.2.2.1.
+func (t *TPer) admitSession(args startSessionArgs) method.Status {
+	sp := t.findSP(args.spid)
+	switch {
+	case !args.write:
+		return method.StatusInvalidParameter
+	case sp == nil || sp.lifeCycle != manufactured:
+		return method.StatusInvalidParameter
+	case len(t.sessions) >= maxSessions:
+		return method.StatusNoSessionsAvailable
+	case args.authority != nil && *args.authority != uid.AuthorityAnybody:
+		return method.StatusNotAuthorized
+	}
+	return method.StatusSuccess
+}
+
+// syncSession encodes the SyncSession that answers StartSession.
+//
+// Parameters:
+//   - hsn: the HostSessionID of the StartSession call.
+//   - tsn: the TPer session number of the new session, or 0 if
+//     StartSession fails.
+//   - status: the status of StartSession.
+//
+// Returns the tokens of the SyncSession call, or an error of
+// go-tcg-storage's encoder, which would be a bug.
+//
+// SyncSession carries only the HostSessionID and the SPSessionID: Pyrite
+// requires no other parameter, and a SyncSession that reports a failure
+// carries no other (Core Spec §5.3.4.1.5). The specifications give no
+// SPSessionID for a failure; it is 0, which names no regular session.
+//
+// Ref: Core Spec §5.2.3.2 "SyncSession"; §5.3.4.1.5; Pyrite SSC v2.01
+// §4.1.1.3.
+func syncSession(hsn uint64, tsn uint32, status method.Status) ([]byte, error) {
+	mc := method.NewMethodCall(uid.InvokeIDSMU, uid.MethodIDSMSyncSession, 0)
+	mc.UInt(uint(hsn))
+	mc.UInt(uint(tsn))
+	return marshalResponse(mc, status)
+}
+
+// newTSN assigns a TPer session number to a new session.
+//
+// Parameters:
+//   - comID: the ComID of the session.
+//
+// Returns the next number from firstTSN on that no open session on the
+// ComID has. After the largest number, the numbering starts again at
+// firstTSN.
+//
+// TSNs must differ between the sessions of a ComID only, but the TPer
+// counts across all ComIDs.
+//
+// The caller holds t.mu.
+//
+// Ref: Core Spec §3.3.7.1.1 "Regular Sessions".
+func (t *TPer) newTSN(comID uint16) uint32 {
+	for {
+		tsn := t.nextTSN
+		t.nextTSN++
+		if t.nextTSN == 0 {
+			t.nextTSN = firstTSN
+		}
+		if t.findSession(comID, tsn) == nil {
+			return tsn
+		}
+	}
+}
+
+// findSession returns the open session on a ComID that has a TPer
+// session number.
+//
+// Parameters:
+//   - comID: the ComID.
+//   - tsn: the TPer session number.
+//
+// Returns the session, or nil if no open session on the ComID has the
+// number.
+//
+// The caller holds t.mu.
+func (t *TPer) findSession(comID uint16, tsn uint32) *session {
+	for _, s := range t.sessions {
+		if s.comID == comID && s.tsn == tsn {
+			return s
+		}
+	}
+	return nil
 }

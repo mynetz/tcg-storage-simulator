@@ -1,0 +1,179 @@
+package tper
+
+import (
+	"bytes"
+	"fmt"
+	"testing"
+)
+
+// Parts of the Session Manager methods that start sessions and of the
+// SPs, written from Core Spec Tables 240 and 241 and Pyrite SSC v2.01
+// Table 27.
+const (
+	hexStartSession = " A8 00 00 00 00 00 00 FF 02 "
+	hexSyncSession  = " A8 00 00 00 00 00 00 FF 03 "
+	hexAdminSP      = " A8 00 00 02 05 00 00 00 01 "
+	hexLockingSP    = " A8 00 00 02 05 00 00 00 02 "
+	hexAnybody      = " A8 00 00 00 09 00 00 00 01 "
+	hexSID          = " A8 00 00 00 09 00 00 00 06 "
+)
+
+// syncSessionID is the UID of the SyncSession method.
+var syncSessionID = [8]byte{0, 0, 0, 0, 0, 0, 0xFF, 0x03}
+
+// startSessionCall returns the hex of a StartSession call from the host.
+//
+// Parameters:
+//   - params: the hex of its parameters.
+//
+// Ref: Core Spec §3.2.4.2; §5.2.3.1.
+func startSessionCall(params string) string {
+	return "F8" + hexSMUID + hexStartSession + "F0 " + params + " F1" + hexStatusOK
+}
+
+// syncSessionResponse returns the hex of the SyncSession with which the
+// TPer answers StartSession.
+//
+// Parameters:
+//   - hsn, tsn: the hex of the HostSessionID and the SPSessionID.
+//   - status: the status of StartSession.
+//
+// Ref: Core Spec §5.2.3.2; §5.3.4.1.5.
+func syncSessionResponse(hsn, tsn string, status byte) string {
+	return "F8" + hexSMUID + hexSyncSession + "F0 " + hsn + " " + tsn + fmt.Sprintf(" F1 F9 F0 %02X 00 00 F1", status)
+}
+
+// startSession opens a session on a ComID with HSN 1 and fails the test
+// unless the TPer answers with a SyncSession that assigns a TSN.
+//
+// Parameters:
+//   - tsn: the hex of the TSN that the TPer must assign.
+func startSession(t *testing.T, tp *TPer, comID uint16, tsn string) {
+	t.Helper()
+	got := exchange(t, tp, comID, startSessionCall("01"+hexAdminSP+"01"))
+	want := comPacketOf(comID, 0x0000, packetOf(0, 0, subPacketOf(0x0000, unhex(t, syncSessionResponse("01", tsn, 0x00)))))
+	if !bytes.Equal(got, want) {
+		t.Fatalf("StartSession on ComID 0x%04x =\n% x\nwant\n% x", comID, got, want)
+	}
+}
+
+// TestStartSession opens read-write sessions to the Admin SP as Anybody:
+// without a HostSigningAuthority, and naming Anybody with a HostChallenge,
+// which the TPer ignores. SyncSession echoes the HostSessionID and assigns
+// the first TSN outside the reserved range.
+//
+// Ref: Core Spec §3.3.7.1.1; §5.2.3.1, §5.2.3.2; §5.3.4.1.2.1; Pyrite SSC
+// v2.01 §4.1.1.2, §4.1.1.3.
+func TestStartSession(t *testing.T) {
+	tests := []struct {
+		name   string
+		params string
+		hsn    string
+	}{
+		{"Anybody", "01" + hexAdminSP + "01", "01"},
+		{"HSN of 4 bytes", "84 12 34 56 78" + hexAdminSP + "01", "84 12 34 56 78"},
+		{"Anybody with a HostChallenge", "01" + hexAdminSP + "01 F2 00 A3 61 62 63 F3 F2 03" + hexAnybody + "F3", "01"},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			tp := newTPer(t)
+			got := exchange(t, tp, 0x1000, startSessionCall(tc.params))
+			if want := controlComPacket(unhex(t, syncSessionResponse(tc.hsn, "82 10 00", 0x00))); !bytes.Equal(got, want) {
+				t.Errorf("SyncSession =\n% x\nwant\n% x", got, want)
+			}
+			if len(tp.sessions) != 1 || tp.sessions[0].comID != 0x1000 || tp.sessions[0].tsn != 4096 || tp.sessions[0].sp.uid != tp.sps[0].uid {
+				t.Errorf("sessions = %+v, want one to the Admin SP on ComID 0x1000 with TSN 4096", tp.sessions)
+			}
+		})
+	}
+}
+
+// TestStartSessionFailures sends StartSession calls that fail. SyncSession
+// echoes the HostSessionID with an SPSessionID of 0 and the status, and
+// no session opens.
+//
+// Ref: Core Spec §3.2.4.2; §5.1.5; §5.2.3.1; §5.3.4.1.5; Pyrite SSC v2.01
+// §4.1.1.2; §5.2.2.1. TCG Storage Opal Family Test Cases v1.02, ETC-20.
+func TestStartSessionFailures(t *testing.T) {
+	tests := []struct {
+		name   string
+		call   string
+		hsn    string
+		status byte
+	}{
+		{"Locking SP, Manufactured-Inactive", startSessionCall("01" + hexLockingSP + "01"), "01", 0x0C},
+		{"SPID of no SP", startSessionCall("01 A8 00 00 02 05 00 00 00 03 01"), "01", 0x0C},
+		{"SPID of 7 bytes", startSessionCall("01 A7 00 00 02 05 00 00 01 01"), "01", 0x0C},
+		{"read-only", startSessionCall("01" + hexAdminSP + "00"), "01", 0x0C},
+		{"Write not a boolean", startSessionCall("01" + hexAdminSP + "02"), "01", 0x0C},
+		{"Write missing", startSessionCall("01" + hexAdminSP), "01", 0x0C},
+		{"extra required parameter", startSessionCall("01" + hexAdminSP + "01 01"), "01", 0x0C},
+		{"HSN beyond 32 bits", startSessionCall("85 01 00 00 00 00" + hexAdminSP + "01"), "88 00 00 00 01 00 00 00 00", 0x0C},
+		{"SessionTimeout", startSessionCall("01" + hexAdminSP + "01 F2 05 82 EA 60 F3"), "01", 0x0C},
+		{"TransTimeout", startSessionCall("01" + hexAdminSP + "01 F2 06 82 EA 60 F3"), "01", 0x0C},
+		{"optional parameter 9", startSessionCall("01" + hexAdminSP + "01 F2 09 01 F3"), "01", 0x0C},
+		{"optional parameter named by a string", startSessionCall("01" + hexAdminSP + "01 F2 AD" + ascii("HostChallenge") + "A1 61 F3"), "01", 0x0C},
+		{"HostChallenge twice", startSessionCall("01" + hexAdminSP + "01 F2 00 A1 61 F3 F2 00 A1 61 F3"), "01", 0x0C},
+		{"HostChallenge not bytes", startSessionCall("01" + hexAdminSP + "01 F2 00 01 F3"), "01", 0x0C},
+		{"HostSigningAuthority of 4 bytes", startSessionCall("01" + hexAdminSP + "01 F2 03 A4 00 00 00 09 F3"), "01", 0x0C},
+		{"SID before step 2d", startSessionCall("01" + hexAdminSP + "01 F2 00 A1 61 F3 F2 03" + hexSID + "F3"), "01", 0x01},
+		{"aborted by the host", "F8" + hexSMUID + hexStartSession + "F0 01" + hexAdminSP + "01 F1 F9 F0 3F 00 00 F1", "01", 0x3F},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			tp := newTPer(t)
+			got := exchange(t, tp, 0x1000, tc.call)
+			if want := controlComPacket(unhex(t, syncSessionResponse(tc.hsn, "00", tc.status))); !bytes.Equal(got, want) {
+				t.Errorf("SyncSession =\n% x\nwant\n% x", got, want)
+			}
+			if len(tp.sessions) != 0 {
+				t.Errorf("sessions = %+v, want none", tp.sessions)
+			}
+		})
+	}
+}
+
+// TestStartSessionIgnored sends StartSession calls that the TPer cannot
+// answer, because it cannot read their HostSessionID. It ignores them, as
+// it may, and the ComID has no response.
+//
+// Ref: Core Spec §3.2.4.2; §3.2.2.4.2.
+func TestStartSessionIgnored(t *testing.T) {
+	tests := map[string]string{
+		"no parameters":                      startSessionCall(""),
+		"HostSessionID of bytes":             startSessionCall("A1 01" + hexAdminSP + "01"),
+		"unexpected token in the parameters": startSessionCall("01" + hexAdminSP + "01 F9"),
+	}
+	for name, call := range tests {
+		t.Run(name, func(t *testing.T) {
+			tp := newTPer(t)
+			sendComPacket(t, tp, controlComPacket(unhex(t, call)))
+			if got := recvComPacket(t, tp, 2048); !bytes.Equal(got, emptyComPacket1000) {
+				t.Errorf("IF-RECV = % x, want % x", got, emptyComPacket1000)
+			}
+		})
+	}
+}
+
+// TestStartSessionLimit opens a session and starts another, on the same
+// ComID and on a second one. The TPer supports one session at a time
+// across all ComIDs, so both fail with NO_SESSIONS_AVAILABLE.
+//
+// Ref: Core Spec §5.1.5.7; §5.2.2.2, Table 167. TCG Storage Opal Family
+// Test Cases v1.02, ETC-22.
+func TestStartSessionLimit(t *testing.T) {
+	p := Pyrite()
+	p.NumComIDs = 2
+	tp, err := New(p)
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	startSession(t, tp, 0x1000, "82 10 00")
+	for _, comID := range []uint16{0x1000, 0x1001} {
+		got := exchange(t, tp, comID, startSessionCall("02"+hexAdminSP+"01"))
+		want := comPacketOf(comID, 0x0000, packetOf(0, 0, subPacketOf(0x0000, unhex(t, syncSessionResponse("02", "00", 0x07)))))
+		if !bytes.Equal(got, want) {
+			t.Errorf("second StartSession on ComID 0x%04x =\n% x\nwant\n% x", comID, got, want)
+		}
+	}
+}

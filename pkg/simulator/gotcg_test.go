@@ -167,21 +167,43 @@ func TestGoTCGStorageControlSession(t *testing.T) {
 	}
 }
 
-// TestGoTCGStorageNoSessions opens a control session and starts a session
-// on the Admin SP. The TPer does not recognize StartSession before step
-// 2c and ignores it, as it ignores unrecognized methods outside of
-// regular sessions, so go-tcg-storage times out waiting for the response.
-//
-// Ref: Core Spec §3.2.4.2.
-func TestGoTCGStorageNoSessions(t *testing.T) {
+// controlSession opens a control session on the base ComID of a
+// simulator that go-tcg-storage reaches in-process, and fails the test
+// if it cannot.
+func controlSession(t *testing.T) *core.ControlSession {
+	t.Helper()
 	c := openCore(t)
 	cs, err := core.NewControlSession(c.DriveIntf, c.Level0Discovery,
 		core.WithComID(core.ComID(c.PyriteV2.BaseComID)), core.WithReceiveTimeout(0, 0))
 	if err != nil {
 		t.Fatalf("core.NewControlSession: %v", err)
 	}
-	if _, err := cs.NewSession(uid.AdminSP); !errors.Is(err, method.ErrMethodTimeout) {
-		t.Errorf("NewSession error = %v, want %v", err, method.ErrMethodTimeout)
+	return cs
+}
+
+// TestGoTCGStorageStartSession starts sessions with go-tcg-storage's
+// ControlSession.NewSession. A session to the Admin SP opens with a TSN
+// outside the reserved range, and a second one fails with
+// NO_SESSIONS_AVAILABLE, as the TPer supports one at a time. A session to
+// the Locking SP, which is Manufactured-Inactive, fails with
+// INVALID_PARAMETER.
+//
+// Ref: Core Spec §3.3.7.1.1; §5.2.3.1, §5.2.3.2; Pyrite SSC v2.01
+// §5.2.2.1. TCG Storage Opal Family Test Cases v1.02, ETC-20, ETC-22.
+func TestGoTCGStorageStartSession(t *testing.T) {
+	cs := controlSession(t)
+	s, err := cs.NewSession(uid.AdminSP)
+	if err != nil {
+		t.Fatalf("NewSession(Admin SP): %v", err)
+	}
+	if s.TSN < 4096 {
+		t.Errorf("TSN = %d, want at least 4096", s.TSN)
+	}
+	if _, err := cs.NewSession(uid.AdminSP); !errors.Is(err, method.ErrMethodStatusNoSessionsAvailable) {
+		t.Errorf("second NewSession(Admin SP) error = %v, want %v", err, method.ErrMethodStatusNoSessionsAvailable)
+	}
+	if _, err := controlSession(t).NewSession(uid.LockingSP); !errors.Is(err, method.ErrMethodStatusInvalidParameter) {
+		t.Errorf("NewSession(Locking SP) error = %v, want %v", err, method.ErrMethodStatusInvalidParameter)
 	}
 }
 

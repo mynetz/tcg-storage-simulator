@@ -103,7 +103,7 @@ func (t *TPer) controlSession(comID uint16, st *comIDState, data []byte) (*reply
 	if err != nil || len(subs) != 1 || subs[0].Kind != packet.KindData {
 		return nil, nil
 	}
-	tokens, err := t.sessionManager(st, subs[0].Data)
+	tokens, err := t.sessionManager(comID, st, subs[0].Data)
 	if err != nil || tokens == nil {
 		return nil, err
 	}
