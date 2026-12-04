@@ -147,6 +147,9 @@ func (t *TPer) startSession(comID uint16, c call) ([]byte, error) {
 		return syncSession(hsn, 0, status)
 	}
 	s := &session{comID: comID, tsn: t.newTSN(comID), hsn: uint32(hsn), sp: t.findSP(args.spid)}
+	if args.authority != nil && *args.authority != uid.AuthorityAnybody {
+		s.authorities = []uid.AuthorityObjectUID{*args.authority}
+	}
 	t.sessions = append(t.sessions, s)
 	return syncSession(hsn, s.tsn, method.StatusSuccess)
 }
@@ -231,15 +234,19 @@ func parseStartSession(params list) (startSessionArgs, method.Status) {
 //     INVALID_PARAMETER (Opal Family Test Cases v1.02, ETC-20).
 //   - A session while maxSessions are open fails with
 //     NO_SESSIONS_AVAILABLE.
-//   - A session that names a HostSigningAuthority other than Anybody
-//     fails with NOT_AUTHORIZED, because the TPer has no credentials to
-//     authenticate others yet. Anybody needs none, and the TPer ignores a
-//     HostChallenge for it (Core Spec §5.3.4.1.2.1).
+//   - The HostSigningAuthority is authenticated with the HostChallenge as
+//     its password. An authority that the SP does not have, or a class,
+//     fails with INVALID_PARAMETER; a locked-out credential with
+//     AUTHORITY_LOCKED_OUT, which the TCG test case SPF-03 expects; and a
+//     wrong password or a disabled authority with NOT_AUTHORIZED. Anybody
+//     needs no password, and the TPer ignores a HostChallenge for it, or
+//     without a HostSigningAuthority (Core Spec §5.3.4.1.2.1).
 //
 // The caller holds t.mu.
 //
-// Ref: Core Spec §3.3.7.1; §5.1.5.2, §5.1.5.7, §5.1.5.11; §5.2.3.1;
-// §5.3.4.1.5; Pyrite SSC v2.01 §4.1.1.2; §5.2.2.1.
+// Ref: Core Spec §3.3.7.1; §5.1.5.2, §5.1.5.7, §5.1.5.11, §5.1.5.15;
+// §5.2.3.1; §5.3.4.1.4; §5.3.4.1.5; §5.3.4.1.10; Pyrite SSC v2.01
+// §4.1.1.2; §5.2.2.1.
 func (t *TPer) admitSession(args startSessionArgs) method.Status {
 	sp := t.findSP(args.spid)
 	switch {
@@ -249,7 +256,15 @@ func (t *TPer) admitSession(args startSessionArgs) method.Status {
 		return method.StatusInvalidParameter
 	case len(t.sessions) >= maxSessions:
 		return method.StatusNoSessionsAvailable
-	case args.authority != nil && *args.authority != uid.AuthorityAnybody:
+	case args.authority == nil:
+		return method.StatusSuccess
+	}
+	switch sp.authenticate(*args.authority, args.challenge, true) {
+	case authInvalid:
+		return method.StatusInvalidParameter
+	case authLockedOut:
+		return method.StatusAuthorityLockedOut
+	case authFailed:
 		return method.StatusNotAuthorized
 	}
 	return method.StatusSuccess
@@ -391,6 +406,8 @@ func (t *TPer) sessionMethod(s *session, c call) ([]byte, error) {
 		return t.get(s, c, g)
 	case uid.OpalNext:
 		return t.next(s, c)
+	case uid.OpalAuthenticate:
+		return t.authenticateMethod(s, c)
 	default:
 		return methodResponse(method.StatusNotAuthorized)
 	}

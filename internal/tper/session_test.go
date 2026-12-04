@@ -337,7 +337,6 @@ func TestStartSessionFailures(t *testing.T) {
 		{"HostChallenge twice", startSessionCall("01" + hexAdminSP + "01 F2 00 A1 61 F3 F2 00 A1 61 F3"), "01", 0x0C},
 		{"HostChallenge not bytes", startSessionCall("01" + hexAdminSP + "01 F2 00 01 F3"), "01", 0x0C},
 		{"HostSigningAuthority of 4 bytes", startSessionCall("01" + hexAdminSP + "01 F2 03 A4 00 00 00 09 F3"), "01", 0x0C},
-		{"SID before step 2d", startSessionCall("01" + hexAdminSP + "01 F2 00 A1 61 F3 F2 03" + hexSID + "F3"), "01", 0x01},
 		{"aborted by the host", "F8" + hexSMUID + hexStartSession + "F0 01" + hexAdminSP + "01 F1 F9 F0 3F 00 00 F1", "01", 0x3F},
 	}
 	for _, tc := range tests {

@@ -8,6 +8,7 @@ import (
 	"github.com/open-source-firmware/go-tcg-storage/pkg/core/comid"
 	"github.com/open-source-firmware/go-tcg-storage/pkg/core/packet"
 	"github.com/open-source-firmware/go-tcg-storage/pkg/core/stream"
+	"github.com/open-source-firmware/go-tcg-storage/pkg/core/uid"
 )
 
 // FuzzCommands sends an arbitrary IF-SEND and IF-RECV to the core. The
@@ -90,6 +91,9 @@ func FuzzSession(f *testing.F) {
 	f.Add(unhex(f, hexGetMSIDPIN+hexGetMSIDPIN))
 	f.Add(unhex(f, "F8 A8 00 00 00 0B 00 00 84 02 A8 00 00 00 06 00 00 00 16 F0 FA F1"+hexStatusOK))
 	f.Add(unhex(f, "F8 A8 00 00 00 0B 00 00 84 02 A8 00 00 00 06 00 00 00 16 F0 F1 F9 F0 87 30 30 30 30 30 30 30 F1"))
+	f.Add(unhex(f, authenticateCall(hexUID(uid.AuthoritySID)+" F2 00"+hexMSIDAtom+" F3")))
+	f.Add(unhex(f, methodCall(uid.Base_MethodIDTable, uid.OpalNext, "F2 00"+hexUID(uid.OpalNext)+" F3 F2 01 01 F3")))
+	f.Add(unhex(f, methodCall(uid.Base_AccessControlTable, uid.OpalGetACL, hexUID(uid.Admin_C_PIN_SIDRow)+hexUID(uid.OpalGet))))
 	f.Fuzz(func(t *testing.T, data []byte) {
 		tp := newTPer(t)
 		startSession(t, tp, 0x1000, "82 10 00")

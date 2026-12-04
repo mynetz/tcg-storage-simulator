@@ -40,8 +40,8 @@ type property struct {
 // Pyrite requires as a number (Table 15), and the TCG test case UCT-02
 // checks it as one. The TPer takes and sends one Packet with one
 // SubPacket and one method at a time. MaxSessions and MaxAuthentications
-// are the minimums, which the sessions of later steps implement. Session
-// timeouts are not implemented, so DefSessionTimeout is noLimit.
+// are the minimums, which its sessions keep to. Session timeouts are not
+// implemented, so DefSessionTimeout is noLimit.
 //
 // The TPer omits the properties of capabilities it lacks (Core Spec
 // §5.2.2.2): MaxReadSessions for read-only sessions, which Pyrite does
@@ -74,7 +74,7 @@ func (t *TPer) tperProperties() []property {
 		{"MaxSubpackets", 1},
 		{"MaxMethods", 1},
 		{"MaxSessions", maxSessions},
-		{"MaxAuthentications", 2},
+		{"MaxAuthentications", maxAuthentications},
 		{"DefSessionTimeout", noLimit},
 	}
 }
